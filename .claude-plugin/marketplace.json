@@ -1,0 +1,11 @@
+{
+  "name": "yn-claude-plugins",
+  "owner": { "name": "yoavniran" },
+  "plugins": [
+    {
+      "name": "speckit-token-ledger",
+      "source": "./plugins/speckit-token-ledger",
+      "description": "Records token usage and estimated cost per spec-kit step into specs/<feature>/token-usage.json."
+    }
+  ]
+}
