@@ -63,6 +63,23 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
 Models missing from that table get `costUSD: null` and are listed in `unpricedModels`; add them to
 the table to price them.
 
+## Asking about usage
+
+Ask Claude in plain language. The `token-usage` skill picks the question up (or run
+`/speckit-token-ledger:token-usage`):
+
+- "how much did this spec cost so far?" (the spec of the current branch or worktree)
+- "token usage for spec 42", "what did card-avatar cost per step?"
+- "show token usage in the first 10 days of December"
+- "show token usage on the last 3 specs"
+
+It runs `scripts/report.mjs`, which reads every `specs/*/token-usage.json` in the repo and its git
+worktrees, so specs still in progress on a worktree are included. You can run it directly too:
+
+```
+node scripts/report.mjs [--spec <number|name>]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--last N] [--all] [--cwd <dir>]
+```
+
 ## How it works
 
 The `Stop` and `SessionEnd` hooks run `scripts/ledger.mjs`. It re-reads the session transcript and
