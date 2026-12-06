@@ -6,6 +6,8 @@
 - `scripts/ledger.mjs`: reads the hook's stdin (`session_id`, `transcript_path`), analyzes the
   transcript, and writes `specs/<feature>/token-usage.json`.
 - `scripts/pricing.json`: list prices used for the cost estimate.
+- `skills/token-usage/SKILL.md` + `scripts/report.mjs`: read-only queries over the ledgers (current spec,
+  spec number or name, date range, last N specs). The skill maps a question to flags; the script does the math.
 
 ## Data flow
 
@@ -34,3 +36,9 @@
   in `totals.byStep`.
 - **Only the current session is rewritten.** Old transcripts are purged by Claude Code, so other
   sessions' items are kept as recorded.
+- **Queries read ledgers, not transcripts.** Transcripts get purged and may live on another machine; the
+  ledgers are the record. The report reads every git worktree's `specs/`, because an in-progress spec's
+  ledger lives on its worktree until merged. Copies of one ledger are merged by entry id, and the copy with
+  the later `endedAt` wins.
+- **Current spec from the branch or worktree name.** spec-kit names both `NNN-short-name`, and that works
+  in a fresh session without reading any transcript.

@@ -1,7 +1,7 @@
 {
   "name": "speckit-token-ledger",
   "description": "Records token usage and estimated cost per spec-kit step into specs/<feature>/token-usage.json, across sessions, machines and subagents.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": { "name": "yoavniran" },
   "license": "MIT"
 }
