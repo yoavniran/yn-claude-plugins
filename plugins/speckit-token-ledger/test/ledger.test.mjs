@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { processSession, priceFor, LEDGER_FILE } from '../scripts/ledger.mjs';
+import { execFileSync } from 'node:child_process';
+import { processSession, handleHook, priceFor, LEDGER_FILE } from '../scripts/ledger.mjs';
 
 const INFO = { machine: 'laptop', account: { email: 'me@example.com', organization: 'me' } };
 
@@ -116,4 +117,19 @@ test('pricing: longest id match, unknown models are null not guessed, fast mode 
   assert.equal(entry.models['mystery-model'].costUSD, null);
   assert.deepEqual(entry.unpricedModels, ['mystery-model']);
   assert.equal(entry.costUSD, 12);
+});
+
+test('a git commit tool call refreshes and stages the ledger; other Bash calls do nothing', () => {
+  const root = makeRepo();
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const spec = join(root, 'specs', '001-feature');
+  const hook = (command) => ({ ...writeSession(root, 'sess-c', [assistant('d1', usage(3, 3), [write(`${spec}/plan.md`)])]), hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+  const staged = () => execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: root, encoding: 'utf8' }).trim();
+
+  assert.deepEqual(handleHook(hook('git status'), INFO), []);
+  assert.equal(existsSync(join(spec, LEDGER_FILE)), false);
+
+  handleHook(hook('git add -A && git commit -m "plan"'), INFO);
+  assert.equal(staged(), `specs/001-feature/${LEDGER_FILE}`);
+  assert.equal(readLedger(root).totals.tokens.total, 6);
 });
