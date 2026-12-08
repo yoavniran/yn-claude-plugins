@@ -86,6 +86,16 @@ The `Stop` and `SessionEnd` hooks run `scripts/ledger.mjs`. It re-reads the sess
 its subagent transcripts, and replaces that session's line items in the ledger. Running it again is
 harmless. Errors never interrupt Claude Code; they go to `~/.claude/speckit-token-ledger.log`.
 
+### Committing the ledger
+
+When Claude runs `git commit`, a `PreToolUse` hook refreshes the ledger first and `git add`s it, so
+every commit Claude makes during spec work includes `token-usage.json`. Claude is told the file was
+staged on purpose. The turn that makes the commit is still recorded afterwards, so a small change
+to the file stays uncommitted at the end. The next commit picks it up.
+
+Commits that bypass Claude's Bash tool (your own terminal, scripts that call git internally) don't
+stage it. Neither does `git commit <paths>`, which commits only the named paths.
+
 ## Develop
 
 ```

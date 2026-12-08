@@ -2,7 +2,8 @@
 
 ## Pieces
 
-- `hooks/hooks.json`: runs `scripts/ledger.mjs` on `Stop` (after every turn) and `SessionEnd`.
+- `hooks/hooks.json`: runs `scripts/ledger.mjs` on `Stop` (after every turn), `SessionEnd`, and
+  `PreToolUse` for Bash (it acts only on `git commit`).
 - `scripts/ledger.mjs`: reads the hook's stdin (`session_id`, `transcript_path`), analyzes the
   transcript, and writes `specs/<feature>/token-usage.json`.
 - `scripts/pricing.json`: list prices used for the cost estimate.
@@ -42,3 +43,7 @@
   the later `endedAt` wins.
 - **Current spec from the branch or worktree name.** spec-kit names both `NNN-short-name`, and that works
   in a fresh session without reading any transcript.
+- **Stage the ledger before Claude's commits rather than auto-committing.** The ledger changes after
+  every turn, so it was always left dirty. A `PreToolUse` hook on `git commit` refreshes and stages it, so
+  it lands in the commits Claude already makes. The commit turn's own usage stays uncommitted until the
+  next commit. Amending or making ledger-only commits from a hook would rewrite or clutter history.
