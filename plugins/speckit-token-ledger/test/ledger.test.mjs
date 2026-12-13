@@ -93,6 +93,36 @@ test('a later session without a command continues the last step and keeps the ot
   assert.deepEqual(Object.keys(ledger.totals.byMachine).sort(), ['desktop', 'laptop']);
 });
 
+test('specify that reads an older spec as a template is recorded on the spec it writes', () => {
+  const root = makeRepo();
+  mkdirSync(join(root, 'specs', '002-next'));
+  const read = { type: 'tool_use', name: 'Bash', input: { command: `cat ${root}/specs/001-feature/spec.md` } };
+  processSession(writeSession(root, 's1', [
+    assistant('c0', usage(3, 3)), // lead-in turn touching no spec: inherits specify's
+    assistant('c1', usage(1, 1), [skill('speckit-specify')]),
+    assistant('c2', usage(5, 5), [read]),
+    assistant('c3', usage(9, 9), [write(`${root}/specs/002-next/spec.md`)]),
+  ]), INFO);
+
+  assert.equal(existsSync(join(root, 'specs', '001-feature', LEDGER_FILE)), false, 'nothing lands on the template spec');
+  const ledger = JSON.parse(readFileSync(join(root, 'specs', '002-next', LEDGER_FILE), 'utf8'));
+  assert.deepEqual(ledger.entries.map((e) => e.step), ['specify'], 'lead-in folds into specify, not a continued step');
+  assert.equal(ledger.totals.tokens.input, 3 + 1 + 5 + 9);
+});
+
+test('startedAt/endedAt span the run even when subagent lines are read out of order', () => {
+  const root = makeRepo();
+  const spec = join(root, 'specs', '001-feature');
+  const lines = [assistant('d1', usage(1, 1), [skill('speckit-implement')]), assistant('d2', usage(1, 1), [write(`${spec}/tasks.md`)])];
+  const late = ts();
+  const sub = [
+    { type: 'assistant', timestamp: late, message: { id: 'x1', model: 'claude-sonnet-5-5', usage: usage(1, 1), content: [] } },
+    { type: 'assistant', timestamp: lines[1].timestamp, message: { id: 'x2', model: 'claude-sonnet-5-5', usage: usage(1, 1), content: [] } },
+  ];
+  processSession(writeSession(root, 's1', lines, sub), INFO);
+  assert.equal(readLedger(root).entries[0].endedAt, late);
+});
+
 test('sessions that never touch a spec folder write nothing', () => {
   const root = makeRepo();
   const written = processSession(writeSession(root, 'x', [assistant('c1', usage(9, 9), [write(join(root, 'src', 'a.js'))])]), INFO);

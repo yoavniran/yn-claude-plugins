@@ -16,6 +16,11 @@ Installed from the [yn-claude-plugins](../../README.md) marketplace:
 /plugin install speckit-token-ledger@yn-claude-plugins
 ```
 
+Install at **user scope**. A project-scope install made from inside a worktree is enabled
+only for that worktree's path, so sessions in the main checkout or in other worktrees record nothing.
+Check with `jq '.plugins["speckit-token-ledger@yn-claude-plugins"]' ~/.claude/plugins/installed_plugins.json`:
+`scope` should be `user`.
+
 If the repo is private, `git` on that machine must be able to clone it (SSH key or `gh auth login`).
 To try it from a local checkout instead: `claude --plugin-dir /path/to/yn-claude-plugins/plugins/speckit-token-ledger`.
 

@@ -18,9 +18,10 @@
 3. Split the session into runs at every speckit invocation: a `Skill` tool_use with
    `input.skill = speckit-*`, or a typed `<command-name>/speckit-*</command-name>` user line.
    Subagent messages go to the run active at their timestamp.
-4. Each run is assigned to the first spec it references in a tool_use input (`specs/NNN-name/` under
-   a root with `.specify/`, which also works in git worktrees). Runs without a reference inherit from
-   the previous run, and leading runs from the next.
+4. Each run is assigned to the first spec it writes (Write/Edit/MultiEdit/NotebookEdit), else the first
+   spec it references in a tool_use input (`specs/NNN-name/` under a root with `.specify/`, which also
+   works in git worktrees). Writes win because `specify` reads an older spec as a template before
+   creating the new one. Runs without a reference inherit from the previous run, and leading runs from the next.
 5. For each spec touched, drop this session's old line items, add the new ones, and recompute `totals`.
 
 ## Decisions
