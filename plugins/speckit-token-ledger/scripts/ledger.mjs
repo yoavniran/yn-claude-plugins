@@ -15,6 +15,7 @@ const PRICE_KEYS = Object.keys(PRICING.models).sort((a, b) => b.length - a.lengt
 const SPEC_PATH_RE = /((?:\/[^\s"'`;|&<>()]+?)?)\/?\bspecs\/(\d{3,}-[\w.-]+)/g;
 const STEP_SKILL_RE = /^(?:[\w-]+:)?speckit[-.]([\w.-]+)$/;
 const GIT_COMMIT_RE = /\bgit\b[^|;&\n]*\scommit\b/;
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const STEP_COMMAND_RE = /<command-name>\/(?:[\w-]+:)?speckit[-.]([\w.-]+)<\/command-name>/;
 
 const emptyBuckets = () => ({ input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 });
@@ -97,17 +98,21 @@ export function analyzeSession(mainLines, subagentLines = []) {
     for (const k of Object.keys(b)) m[k] += b[k];
     const price = priceFor(msg.model);
     m.costUSD = price && m.costUSD !== null ? m.costUSD + messageCost(price, b, msg.usage.speed === 'fast') : null;
+    // subagent files are read after the main transcript, so keep the earliest/latest rather than first/last seen
     if (line.timestamp) {
-      run.startedAt ??= line.timestamp;
-      run.endedAt = line.timestamp;
+      if (!run.startedAt || line.timestamp < run.startedAt) run.startedAt = line.timestamp;
+      if (!run.endedAt || line.timestamp > run.endedAt) run.endedAt = line.timestamp;
     }
   };
+  // a run belongs to the first spec it writes; else the first it references (specify reads an older spec as a template)
   const noteSpecs = (run, line) => {
-    if (run.spec || line.type !== 'assistant' || !Array.isArray(line.message?.content)) return;
+    if (run.wroteSpec || line.type !== 'assistant' || !Array.isArray(line.message?.content)) return;
     for (const b of line.message.content) {
       if (b.type !== 'tool_use') continue;
       const [spec] = specsInToolInput(b.input, line.cwd);
-      if (spec) { run.spec = spec; return; }
+      if (!spec) continue;
+      run.spec ??= spec;
+      if (WRITE_TOOLS.has(b.name)) { run.spec = run.wroteSpec = spec; return; }
     }
   };
 
@@ -137,7 +142,7 @@ export function analyzeSession(mainLines, subagentLines = []) {
 
   // a run that touched no spec path belongs to the spec worked on before it (or, for leading runs, after it)
   let last = null;
-  for (const r of runs) { r.spec ??= last; last = r.spec; }
+  for (const r of runs) { delete r.wroteSpec; r.spec ??= last; last = r.spec; }
   let next = null;
   for (let i = runs.length - 1; i >= 0; i--) { runs[i].spec ??= next; next = runs[i].spec; }
 

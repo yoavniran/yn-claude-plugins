@@ -16,6 +16,12 @@ Installed from the [yn-claude-plugins](../../README.md) marketplace:
 /plugin install speckit-token-ledger@yn-claude-plugins
 ```
 
+For spec-kit repos, choose **project scope** ("install for all collaborators"): it adds the plugin to the
+repo's `.claude/settings.json`, so sessions in other projects never load it. That file only takes effect
+once it's committed to the default branch, so run the install from the main checkout, not from inside a
+worktree, and commit the settings change. Otherwise the setting stays in that one worktree's uncommitted
+file and disappears with it, and sessions in the main checkout and in other worktrees record nothing.
+
 If the repo is private, `git` on that machine must be able to clone it (SSH key or `gh auth login`).
 To try it from a local checkout instead: `claude --plugin-dir /path/to/yn-claude-plugins/plugins/speckit-token-ledger`.
 
