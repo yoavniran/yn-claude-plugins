@@ -18,7 +18,7 @@ Map the question to flags:
 | Question | Flags |
 | --- | --- |
 | "this spec", "the current spec", no spec named | none (uses the spec of the current branch or worktree; all specs if there is none) |
-| a spec by number or name ("spec 42", "card-avatar") | `--spec 42` / `--spec card-avatar` (repeatable) |
+| a spec by number or name ("spec 42", "user-login") | `--spec 42` / `--spec user-login` (repeatable) |
 | a date range | `--since YYYY-MM-DD` and/or `--until YYYY-MM-DD` (inclusive, local dates) |
 | "last 3 specs" | `--last 3` (highest spec numbers that have usage) |
 | every spec | `--all` |

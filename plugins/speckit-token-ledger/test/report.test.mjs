@@ -76,7 +76,7 @@ test('includes usage that is not committed yet', () => {
 test('detects the current spec from the branch name', () => {
   const repo = mkdtempSync(join(tmpdir(), 'ledger-git-'));
   const run = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
-  run('init', '-q', '-b', '042-card-avatar');
+  run('init', '-q', '-b', '042-user-login');
   assert.equal(currentSpecNumber(repo), 42);
   run('checkout', '-q', '-b', 'main');
   assert.equal(currentSpecNumber(repo), null);

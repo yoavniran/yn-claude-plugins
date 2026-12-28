@@ -257,7 +257,7 @@ test('a step that reads a second spec stays on the spec of its branch', () => {
 });
 
 test('recognizes spec branches', () => {
-  for (const b of ['066-like', 'feat/066-like', 'worktree-066-like', 'spec-066-decisions', '066-like-pr2']) assert.ok(isSpecBranch(b, '066-like'), b);
-  for (const b of ['main', 'HEAD', 'fix/066-like', 'fix-066-conflicts', 'hotfix/066-x', '067-saved', 'feat/1066-x', undefined]) assert.equal(isSpecBranch(b, '066-like'), false, String(b));
-  assert.ok(isSpecBranch('068-fix-login', '068-fix-login'));
+  for (const b of ['042-login', 'feat/042-login', 'worktree-042-login', 'spec-042-decisions', '042-login-pr2']) assert.ok(isSpecBranch(b, '042-login'), b);
+  for (const b of ['main', 'HEAD', 'fix/042-login', 'fix-042-conflicts', 'hotfix/042-x', '043-search', 'feat/1042-x', undefined]) assert.equal(isSpecBranch(b, '042-login'), false, String(b));
+  assert.ok(isSpecBranch('044-fix-login', '044-fix-login'));
 });

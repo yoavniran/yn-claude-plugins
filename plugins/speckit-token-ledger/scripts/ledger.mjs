@@ -161,7 +161,7 @@ export function analyzeSession(mainLines, subagentLines = [], known = []) {
   });
 }
 
-// without a step the branch is the only evidence, so the number alone (060-other-topic) isn't enough
+// without a step the branch is the only evidence, so the number alone (042-other-topic) isn't enough
 const onSpecBranch = (run, branch, specName) => isSpecBranch(branch, specName) && (Boolean(run.step) || branch.includes(specName));
 
 /**

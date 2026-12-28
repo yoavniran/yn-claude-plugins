@@ -30,7 +30,7 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
 ## What gets counted
 
 - Only spec work counts: `speckit-*` steps, and turns without a step on the spec's own branch, i.e. one
-  that contains the spec's folder name (`044-card-avatar`, `feat/044-card-avatar-pr2`). The session must
+  that contains the spec's folder name (`042-user-login`, `feat/042-user-login-pr2`). The session must
   also reference a path under `specs/<NNN-name>/` in a repo that has `.specify/`.
 - Fixes don't count. Once a spec is merged, work on a `fix/...` branch (or `main`, or any other branch) adds
   nothing to it, even if it reads or edits the spec's files. In a session that also ran speckit
@@ -50,7 +50,7 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
 
 ```jsonc
 {
-  "spec": "044-card-avatar",
+  "spec": "042-user-login",
   "note": "...",
   "entries": [
     {
@@ -78,7 +78,7 @@ Ask Claude in plain language. The `token-usage` skill picks the question up (or 
 `/speckit-token-ledger:token-usage`):
 
 - "how much did this spec cost so far?" (the spec of the current branch or worktree)
-- "token usage for spec 42", "what did card-avatar cost per step?"
+- "token usage for spec 42", "what did user-login cost per step?"
 - "show token usage in the first 10 days of December"
 - "show token usage on the last 3 specs"
 
