@@ -24,6 +24,12 @@ const check = (overrides = {}) => {
 
 test('accepts a valid marketplace', () => assert.deepEqual(check(), []));
 
+test('skips remote plugins', () => {
+  const marketplace = JSON.parse(VALID['.claude-plugin/marketplace.json']);
+  marketplace.plugins.push({ name: 'remote', source: { source: 'github', repo: 'a/b' } });
+  assert.deepEqual(check({ '.claude-plugin/marketplace.json': JSON.stringify(marketplace) }), []);
+});
+
 for (const [title, overrides, expected] of [
   ['source without a plugin', { 'plugins/demo/.claude-plugin/plugin.json': null }, /no plugin manifest/],
   ['name mismatch', { 'plugins/demo/.claude-plugin/plugin.json': '{"name":"other","version":"1.0.0"}' }, /name is "other"/],

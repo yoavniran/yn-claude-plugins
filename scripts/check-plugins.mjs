@@ -38,7 +38,9 @@ function checkPlugin(root, { name, source }) {
 }
 
 export function checkMarketplace(root) {
-  const { plugins } = readJson(join(root, '.claude-plugin/marketplace.json'));
+  // remote plugins have an object source and nothing to check here
+  const plugins = readJson(join(root, '.claude-plugin/marketplace.json'))
+    .plugins.filter(({ source }) => typeof source === 'string');
   const listed = new Set(plugins.map(({ source }) => join(source)));
   const unlisted = readdirSync(join(root, 'plugins'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !listed.has(join('plugins', entry.name)))
