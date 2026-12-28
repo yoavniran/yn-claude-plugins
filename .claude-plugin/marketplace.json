@@ -1,5 +1,6 @@
 {
   "name": "yn-claude-plugins",
+  "description": "Claude Code plugins by yoavniran.",
   "owner": { "name": "yoavniran" },
   "plugins": [
     {

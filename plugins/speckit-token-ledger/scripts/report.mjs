@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Query the token-usage.json ledgers of a spec-kit repo (and its git worktrees).
+// Query the token-usage.json ledgers of a spec-kit repo (and its git worktrees), plus usage not committed yet.
 // Usage: report.mjs [--spec <number|name>]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--last N] [--all] [--cwd <dir>]
 // With no selector it reports the spec of the current branch/worktree, or every spec if there is none.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { LEDGER_FILE, computeTotals } from './ledger.mjs';
+import { LEDGER_FILE, computeTotals, loadPending, repoId } from './ledger.mjs';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SPEC_NUM_RE = /(?:^|[/\\])(\d{3,})-[\w.-]+/;
@@ -27,24 +27,27 @@ function checkoutRoots(cwd) {
   return list.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length));
 }
 
-/** Ledgers by spec name; copies of one spec from several worktrees are merged by entry id (the later copy of an entry wins). */
-export function loadLedgers(roots) {
+/** Ledgers by spec name; copies of one spec from several worktrees are merged by entry id (the later copy of an entry wins). `pending` is this machine's uncommitted usage. */
+export function loadLedgers(roots, pending = []) {
   const specs = new Map();
+  const add = (name, entries) => {
+    const byId = specs.get(name) ?? new Map();
+    for (const e of entries) {
+      const prev = byId.get(e.id);
+      if (!prev || (e.endedAt ?? '') > (prev.endedAt ?? '')) byId.set(e.id, e);
+    }
+    specs.set(name, byId);
+  };
   for (const root of roots) {
     const specsDir = join(root, 'specs');
     if (!existsSync(specsDir)) continue;
     for (const name of readdirSync(specsDir)) {
       const path = join(specsDir, name, LEDGER_FILE);
       if (!existsSync(path)) continue;
-      const ledger = JSON.parse(readFileSync(path, 'utf8'));
-      const byId = specs.get(name) ?? new Map();
-      for (const e of ledger.entries ?? []) {
-        const prev = byId.get(e.id);
-        if (!prev || (e.endedAt ?? '') > (prev.endedAt ?? '')) byId.set(e.id, e);
-      }
-      specs.set(name, byId);
+      add(name, JSON.parse(readFileSync(path, 'utf8')).entries ?? []);
     }
   }
+  for (const { name, entries } of pending) add(name, entries);
   return new Map([...specs].map(([name, byId]) => [name, [...byId.values()]]));
 }
 
@@ -103,9 +106,9 @@ function main() {
     },
   });
   const cwd = resolve(values.cwd);
-  const ledgers = loadLedgers(checkoutRoots(cwd));
+  const ledgers = loadLedgers(checkoutRoots(cwd), loadPending(repoId(cwd)));
   if (!ledgers.size) {
-    console.log(JSON.stringify({ error: `no ${LEDGER_FILE} found under specs/ in ${cwd} or its git worktrees` }));
+    console.log(JSON.stringify({ error: `no token usage recorded for the specs in ${cwd} or its git worktrees` }));
     return;
   }
   const result = report(ledgers, {

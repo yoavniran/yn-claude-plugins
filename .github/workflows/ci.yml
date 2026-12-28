@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # pinned: --strict would let a new validator warning fail unrelated PRs
+      CLAUDE_CODE_VERSION: 2.1.358
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+      - name: Validate manifests, hooks and skills
+        run: |
+          for path in . plugins/*/; do
+            claude plugin validate --strict "$path"
+          done
+      - name: Check versions, file references and JS syntax
+        run: node scripts/check-plugins.mjs
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: node --test "scripts/*.test.mjs" "plugins/*/test/*.test.mjs"

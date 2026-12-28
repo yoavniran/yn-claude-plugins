@@ -68,10 +68,15 @@ test('merges copies of a ledger from several checkouts by entry id', () => {
   assert.equal(merged.find((e) => e.id === 'a#0').tokens.total, 50, 'later copy of an entry wins');
 });
 
+test('includes usage that is not committed yet', () => {
+  const pending = [{ name: '009-new', entries: [entry('p#0', '2026-12-03', 'plan', 7)] }];
+  assert.equal(report(loadLedgers([], pending), {}).totals.tokens.total, 7);
+});
+
 test('detects the current spec from the branch name', () => {
   const repo = mkdtempSync(join(tmpdir(), 'ledger-git-'));
   const run = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
-  run('init', '-q', '-b', '042-card-avatar');
+  run('init', '-q', '-b', '042-user-login');
   assert.equal(currentSpecNumber(repo), 42);
   run('checkout', '-q', '-b', 'main');
   assert.equal(currentSpecNumber(repo), null);
