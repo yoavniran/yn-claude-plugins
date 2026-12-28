@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 // Claude Code Stop/SessionEnd/PreToolUse hook. Re-derives this session's token usage per speckit step from its
-// transcript (+ subagent transcripts) and replaces this session's line items in
-// specs/<feature>/token-usage.json. Recomputing (not accumulating) makes repeated hook runs idempotent.
-import { readFileSync, writeFileSync, existsSync, readdirSync, renameSync, appendFileSync, statSync } from 'node:fs';
+// transcript (+ subagent transcripts) and saves it outside the repo (PENDING_DIR). On `git commit` the pending line
+// items are written to specs/<feature>/token-usage.json and staged. Recomputing (not accumulating) keeps repeated runs idempotent.
+import { readFileSync, writeFileSync, existsSync, readdirSync, renameSync, appendFileSync, statSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, basename, join, isAbsolute, resolve } from 'node:path';
 import { hostname, homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 export const LEDGER_FILE = 'token-usage.json';
+export const PENDING_DIR = join(homedir(), '.claude', 'speckit-token-ledger', 'pending');
 const PRICING = JSON.parse(readFileSync(new URL('./pricing.json', import.meta.url), 'utf8'));
 const PRICE_KEYS = Object.keys(PRICING.models).sort((a, b) => b.length - a.length);
 // optional absolute prefix, then specs/NNN-name (relative paths resolve against the line's cwd)
 const SPEC_PATH_RE = /((?:\/[^\s"'`;|&<>()]+?)?)\/?\bspecs\/(\d{3,}-[\w.-]+)/g;
 const STEP_SKILL_RE = /^(?:[\w-]+:)?speckit[-.]([\w.-]+)$/;
-const GIT_COMMIT_RE = /\bgit\b[^|;&\n]*\scommit\b/;
+const GIT_COMMIT_RE = /\bgit\b[^|;&\n]*?\scommit\b/;
+const CHANGE_DIR_RE = /(?:\bcd|\s-C)\s+("[^"]+"|'[^']+'|[^\s;&|]+)/g;
+const FIX_BRANCH_RE = /^(?:worktree-)?(?:hot|bug)?fix[/-]/;
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const STEP_COMMAND_RE = /<command-name>\/(?:[\w-]+:)?speckit[-.]([\w.-]+)<\/command-name>/;
 
@@ -52,15 +55,41 @@ function bucketsFromUsage(u) {
   };
 }
 
-/** Spec dirs referenced in a tool_use input, as { root, name } where root holds .specify and specs/name exists. */
-function specsInToolInput(input, cwd) {
+function git(cwd, ...args) {
+  try {
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null; // not a repo, or the directory is gone
+  }
+}
+
+/** Identifies a repo across its worktrees: the shared git dir, or the directory itself outside git. */
+export function repoId(dir) {
+  const common = git(dir, 'rev-parse', '--git-common-dir');
+  return realpathSync(common ? resolve(dir, common) : dir);
+}
+
+/** Specs referenced in a tool_use input, as { repo, name }. `known` holds specs seen earlier, whose worktree may be gone by now. */
+function specsInToolInput(input, cwd, known, repoIds) {
   const found = [];
   for (const [, prefix, name] of JSON.stringify(input).matchAll(SPEC_PATH_RE)) {
     const root = prefix ? prefix : cwd;
     if (!root || !isAbsolute(root)) continue;
-    if (existsSync(join(root, '.specify')) && existsSync(join(root, 'specs', name))) found.push({ root: resolve(root), name });
+    if (existsSync(join(root, '.specify')) && existsSync(join(root, 'specs', name))) {
+      if (!repoIds.has(root)) repoIds.set(root, repoId(root));
+      found.push({ repo: repoIds.get(root), name });
+    } else if (!existsSync(root)) {
+      const spec = known.find((k) => k.name === name);
+      if (spec) found.push({ repo: spec.repo, name });
+    }
   }
   return found;
+}
+
+/** Whether a branch is the spec's own (042-x, feat/042-x, worktree-042-x). A fix branch never is, even one naming the spec. */
+export function isSpecBranch(branch, specName) {
+  if (!branch || FIX_BRANCH_RE.test(branch)) return false;
+  return branch.split(/[/-]/).includes(specName.match(/^\d+/)[0]);
 }
 
 function stepFromLine(line) {
@@ -84,69 +113,110 @@ function stepFromLine(line) {
 /**
  * Split one session into runs. A run starts at every speckit invocation (typed or via the Skill tool);
  * the first run (before any invocation) has step null. Returns runs with their spec and usage per model.
+ * Only spec work is counted, see markSpecWork. `active` marks the run the session is in, unless it moved on to other work.
  */
-export function analyzeSession(mainLines, subagentLines = []) {
-  const runs = [{ step: null, startedAt: null, endedAt: null, spec: null, models: {} }];
-  const seen = new Set();
-
-  const addUsage = (run, line) => {
-    const msg = line.message;
-    if (!msg?.usage || !msg.model || msg.model === '<synthetic>' || seen.has(msg.id)) return;
-    seen.add(msg.id); // one API message is written as several transcript lines with the same usage
-    const b = bucketsFromUsage(msg.usage);
-    const m = (run.models[msg.model] ??= { ...emptyBuckets(), costUSD: 0 });
-    for (const k of Object.keys(b)) m[k] += b[k];
-    const price = priceFor(msg.model);
-    m.costUSD = price && m.costUSD !== null ? m.costUSD + messageCost(price, b, msg.usage.speed === 'fast') : null;
-    // subagent files are read after the main transcript, so keep the earliest/latest rather than first/last seen
-    if (line.timestamp) {
-      if (!run.startedAt || line.timestamp < run.startedAt) run.startedAt = line.timestamp;
-      if (!run.endedAt || line.timestamp > run.endedAt) run.endedAt = line.timestamp;
-    }
-  };
-  // a run belongs to the first spec it writes; else the first it references (specify reads an older spec as a template)
-  const noteSpecs = (run, line) => {
-    if (run.wroteSpec || line.type !== 'assistant' || !Array.isArray(line.message?.content)) return;
-    for (const b of line.message.content) {
-      if (b.type !== 'tool_use') continue;
-      const [spec] = specsInToolInput(b.input, line.cwd);
-      if (!spec) continue;
-      run.spec ??= spec;
-      if (WRITE_TOOLS.has(b.name)) { run.spec = run.wroteSpec = spec; return; }
-    }
+export function analyzeSession(mainLines, subagentLines = [], known = []) {
+  const newRun = (step, startedAt = null) => ({ step, startedAt, endedAt: null, spec: null, models: {}, items: [] });
+  const runs = [newRun(null)];
+  const timeline = []; // main transcript lines, each with the run and branch active at that time
+  const track = (line, run) => {
+    const item = { line, run, branch: line.gitBranch, counted: false };
+    run.items.push(item);
+    timeline.push(item);
   };
 
   for (const line of mainLines) {
     if (line.type !== 'user' && line.type !== 'assistant') continue;
     const step = stepFromLine(line);
-    if (line.type === 'user' && step) runs.push({ step, startedAt: line.timestamp ?? null, endedAt: null, spec: null, models: {} });
-    const run = runs.at(-1);
-    if (line.type === 'assistant') {
-      addUsage(run, line);
-      noteSpecs(run, line);
-      // the message that calls the Skill belongs to the previous run; what follows belongs to the new step
-      if (step) runs.push({ step, startedAt: line.timestamp ?? null, endedAt: null, spec: null, models: {} });
+    if (line.type === 'user' && step) runs.push(newRun(step, line.timestamp));
+    track(line, runs.at(-1));
+    // the message that calls the Skill belongs to the previous run; what follows belongs to the new step
+    if (line.type === 'assistant' && step) {
+      runs.push(newRun(step, line.timestamp));
+      track({ timestamp: line.timestamp, gitBranch: line.gitBranch }, runs.at(-1));
     }
   }
 
-  // subagent work goes to the run that was active when it happened
-  const starts = runs.map((r) => (r.startedAt ? Date.parse(r.startedAt) : -Infinity));
+  // subagent work goes to the run that was active when it happened, and counts if the main session's work did
+  // (a subagent's own worktree has a generated branch name)
   for (const line of subagentLines) {
     if (line.type !== 'assistant') continue;
-    const t = line.timestamp ? Date.parse(line.timestamp) : Infinity;
-    let i = runs.length - 1;
-    while (i > 0 && starts[i] > t) i--;
-    addUsage(runs[i], line);
-    noteSpecs(runs[i], line);
+    const parent = timeline.findLast((i) => !line.timestamp || (i.line.timestamp && i.line.timestamp <= line.timestamp)) ?? timeline[0];
+    if (parent) parent.run.items.push({ line, parent, branch: parent.branch });
   }
 
-  // a run that touched no spec path belongs to the spec worked on before it (or, for leading runs, after it)
-  let last = null;
-  for (const r of runs) { delete r.wroteSpec; r.spec ??= last; last = r.spec; }
-  let next = null;
-  for (let i = runs.length - 1; i >= 0; i--) { runs[i].spec ??= next; next = runs[i].spec; }
+  const repoIds = new Map();
+  for (const run of runs) run.spec = findSpec(run, known, repoIds);
+  // a step that touched no spec path belongs to the spec worked on before it; the lead-in to the first step, to that step's spec
+  for (let i = 1; i < runs.length; i++) runs[i].spec ??= runs[i - 1].spec;
+  for (let i = runs.length - 2; i >= 0; i--) runs[i].spec ??= runs[i + 1].spec;
 
-  return runs;
+  runs.forEach((run, i) => markSpecWork(run, runs[i + 1]));
+  const current = timeline.at(-1);
+  const seen = new Set();
+  return runs.map(({ items, ...run }) => {
+    run.active = Boolean(current?.counted) && items.includes(current);
+    for (const item of items) if ((item.parent ?? item).counted) addUsage(run, item.line, seen);
+    return run;
+  });
+}
+
+// without a step the branch is the only evidence, so the number alone (060-other-topic) isn't enough
+const onSpecBranch = (run, branch, specName) => isSpecBranch(branch, specName) && (Boolean(run.step) || branch.includes(specName));
+
+/**
+ * The spec a run works on: the first it writes (specify reads an older spec as a template), else the first it
+ * references on that spec's own branch, else the first it references. Without a speckit step only the branch counts.
+ */
+function findSpec(run, known, repoIds) {
+  let onBranch = null;
+  let referenced = null;
+  for (const { line, branch } of run.items) {
+    if (line.type !== 'assistant' || !Array.isArray(line.message?.content)) continue;
+    for (const b of line.message.content) {
+      if (b.type !== 'tool_use') continue;
+      const specs = specsInToolInput(b.input, line.cwd, known, repoIds);
+      if (!specs.length) continue;
+      if (run.step && WRITE_TOOLS.has(b.name)) return specs[0];
+      onBranch ??= specs.find((s) => onSpecBranch(run, branch, s.name)) ?? null;
+      referenced ??= specs[0];
+    }
+  }
+  return onBranch ?? (run.step ? referenced : null);
+}
+
+/**
+ * Flag the lines that are work on the run's spec. A step counts until the session leaves the spec's branch (a later
+ * fix or unrelated work in the same session), and again when it returns. Turns before any step count on the spec's
+ * branch, or as the lead-in to the step that follows.
+ */
+function markSpecWork(run, next) {
+  if (!run.spec) return;
+  const leadsIn = !run.step && next?.spec?.name === run.spec.name;
+  let entered = false;
+  for (const item of run.items) {
+    if (item.parent) continue;
+    const { branch } = item;
+    if (onSpecBranch(run, branch, run.spec.name)) item.counted = entered = true;
+    else if (run.step) item.counted = !entered || branch === 'HEAD'; // detached during a rebase
+    else item.counted = leadsIn && (!branch || /^(main|master|HEAD|worktree-(?!(hot|bug)?fix-).*)$/.test(branch) || branch === next.items[0]?.branch);
+  }
+}
+
+function addUsage(run, line, seen) {
+  const msg = line.message;
+  if (line.type !== 'assistant' || !msg?.usage || !msg.model || msg.model === '<synthetic>' || seen.has(msg.id)) return;
+  seen.add(msg.id); // one API message is written as several transcript lines with the same usage
+  const b = bucketsFromUsage(msg.usage);
+  const m = (run.models[msg.model] ??= { ...emptyBuckets(), costUSD: 0 });
+  for (const k of Object.keys(b)) m[k] += b[k];
+  const price = priceFor(msg.model);
+  m.costUSD = price && m.costUSD !== null ? m.costUSD + messageCost(price, b, msg.usage.speed === 'fast') : null;
+  // subagent files are read after the main transcript, so keep the earliest/latest rather than first/last seen
+  if (line.timestamp) {
+    if (!run.startedAt || line.timestamp < run.startedAt) run.startedAt = line.timestamp;
+    if (!run.endedAt || line.timestamp > run.endedAt) run.endedAt = line.timestamp;
+  }
 }
 
 function totalTokens(b) {
@@ -168,18 +238,7 @@ function sumModels(models) {
 }
 
 export function machineInfo() {
-  let account = null;
-  try {
-    const cfg = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'), 'utf8'));
-    const oa = cfg.oauthAccount;
-    if (oa?.emailAddress) account = { email: oa.emailAddress, organization: oa.organizationName ?? null };
-  } catch { /* no config file: fall through to the auth-method label */ }
-  if (!account) {
-    const via = process.env.CLAUDE_CODE_USE_BEDROCK ? 'bedrock' : process.env.CLAUDE_CODE_USE_VERTEX ? 'vertex'
-      : process.env.ANTHROPIC_API_KEY ? 'api-key' : 'unknown';
-    account = { email: null, organization: null, auth: via };
-  }
-  return { machine: hostname().replace(/\.local$/, ''), account };
+  return { machine: hostname().replace(/\.local$/, '') };
 }
 
 function buildEntry(run, index, sessionId, step, continued, info) {
@@ -193,7 +252,6 @@ function buildEntry(run, index, sessionId, step, continued, info) {
     endedAt: run.endedAt,
     sessionId,
     machine: info.machine,
-    account: info.account,
     models,
     tokens: totalTokens(buckets),
     costUSD: round(cost),
@@ -242,11 +300,9 @@ function foldRuns(earlier, later) {
   return { ...later, startedAt: earlier.startedAt ?? later.startedAt, models };
 }
 
-/** Replace this session's line items in one spec's ledger and recompute totals. */
-export function mergeIntoLedger(ledgerPath, specName, sessionId, runsForSpec, info) {
-  const ledger = existsSync(ledgerPath) ? JSON.parse(readFileSync(ledgerPath, 'utf8')) : null;
-  const others = (ledger?.entries ?? []).filter((e) => e.sessionId !== sessionId);
-  const entries = [...others];
+/** This session's line items for one spec. `others` are the other sessions' items, to know which step it continues. */
+function buildEntries(runsForSpec, others, sessionId, info) {
+  const entries = [];
   let carry = null;
   runsForSpec.forEach(({ run, index }, i) => {
     let step = run.step;
@@ -261,18 +317,39 @@ export function mergeIntoLedger(ledgerPath, specName, sessionId, runsForSpec, in
     entries.push(buildEntry(carry ? foldRuns(carry, run) : run, index, sessionId, step, continued, info));
     carry = null;
   });
-  entries.sort((a, b) => (a.startedAt ?? '').localeCompare(b.startedAt ?? ''));
-  const out = {
-    spec: specName,
-    note: 'Generated by the speckit-token-ledger Claude Code plugin. costUSD is an estimate from list prices.',
-    entries,
-    totals: computeTotals(entries),
-  };
-  // shortcut: two sessions finishing at the same instant can race on read-modify-write; the next hook run of either repairs it
-  const tmp = `${ledgerPath}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n');
-  renameSync(tmp, ledgerPath);
-  return out;
+  return entries;
+}
+
+function writeJson(path, value) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  renameSync(tmp, path);
+}
+
+const lastEnd = (entries) => entries.map((e) => e.endedAt ?? '').sort().at(-1) ?? '';
+
+/** Replace each pending session's line items, unless the recorded ones are more recent. */
+export function mergePending(entries, pendingItems) {
+  let merged = entries;
+  for (const { sessionId, entries: items } of pendingItems) {
+    if (lastEnd(items) < lastEnd(merged.filter((e) => e.sessionId === sessionId))) continue;
+    merged = [...merged.filter((e) => e.sessionId !== sessionId), ...items];
+  }
+  return merged.sort((a, b) => (a.startedAt ?? '').localeCompare(b.startedAt ?? ''));
+}
+
+const readLedgerEntries = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).entries ?? [] : []);
+
+/** Every session's pending line items for a repo, as { sessionId, repo, name, active, entries }. */
+export function loadPending(repo, dir = PENDING_DIR) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith('.json'))
+    .flatMap((f) => readPending(join(dir, f)))
+    .filter((p) => p.repo === repo);
+}
+
+function readPending(path) {
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];
 }
 
 export function subagentTranscripts(transcriptPath) {
@@ -281,36 +358,73 @@ export function subagentTranscripts(transcriptPath) {
   return readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => join(dir, f));
 }
 
-export function processSession({ session_id: sessionId, transcript_path: transcriptPath }, info = machineInfo()) {
+/** Recompute this session's line items and save them as pending. Never touches a checkout. */
+export function processSession({ session_id: sessionId, transcript_path: transcriptPath, cwd }, info = machineInfo(), dir = PENDING_DIR) {
   if (!sessionId || !transcriptPath || !existsSync(transcriptPath) || !statSync(transcriptPath).isFile()) return [];
   const subPaths = subagentTranscripts(transcriptPath);
   const raw = [transcriptPath, ...subPaths].map((p) => readFileSync(p, 'utf8'));
   if (!raw.some((text) => text.includes('specs/'))) return []; // cheap exit for sessions that never touched a spec
-  const runs = analyzeSession(readJsonl(transcriptPath), subPaths.flatMap(readJsonl));
+  // shortcut: pending files are kept after a commit, since that commit may fail or be dropped; prune if they ever pile up
+  const pendingPath = join(dir, `${sessionId}.json`);
+  const previous = readPending(pendingPath);
+  const runs = analyzeSession(readJsonl(transcriptPath), subPaths.flatMap(readJsonl), previous);
 
   const bySpec = new Map();
   runs.forEach((run, index) => {
     if (!run.spec || !Object.keys(run.models).length) return;
-    const key = join(run.spec.root, 'specs', run.spec.name);
-    if (!bySpec.has(key)) bySpec.set(key, { name: run.spec.name, items: [] });
+    const key = join(run.spec.repo, run.spec.name);
+    if (!bySpec.has(key)) bySpec.set(key, { ...run.spec, items: [] });
     bySpec.get(key).items.push({ run, index });
   });
+  if (!bySpec.size && !previous.length) return [];
 
-  const written = [];
-  for (const [specDir, { name, items }] of bySpec) {
-    const path = join(specDir, LEDGER_FILE);
-    mergeIntoLedger(path, name, sessionId, items, info);
-    written.push(path);
-  }
-  return written;
+  const activeSpec = runs.find((r) => r.active)?.spec;
+  const top = cwd && git(cwd, 'rev-parse', '--show-toplevel');
+  const pending = [...bySpec.values()].map(({ repo, name, items }) => {
+    const recorded = top && repoId(top) === repo ? readLedgerEntries(join(top, 'specs', name, LEDGER_FILE)) : [];
+    const others = mergePending(recorded, loadPending(repo, dir).filter((p) => p.name === name)).filter((e) => e.sessionId !== sessionId);
+    const active = activeSpec?.repo === repo && activeSpec.name === name;
+    return { sessionId, repo, name, active, entries: buildEntries(items, others, sessionId, info) };
+  });
+  mkdirSync(dir, { recursive: true });
+  writeJson(pendingPath, pending);
+  return pending;
 }
 
-/** Stop/SessionEnd: refresh the ledgers. PreToolUse on a `git commit`: refresh and stage them, so the commit carries them. */
-export function handleHook(input, info) {
-  if (input.hook_event_name !== 'PreToolUse') return processSession(input, info);
-  if (!GIT_COMMIT_RE.test(input.tool_input?.command ?? '')) return [];
-  const written = processSession(input, info);
-  for (const path of written) execFileSync('git', ['add', '--', basename(path)], { cwd: dirname(path), stdio: 'ignore' });
+/** The checkout a `git commit` command commits in, or null when the command may target another one than cwd. */
+function commitCheckout(command, cwd) {
+  const match = command.match(GIT_COMMIT_RE);
+  if (!match || !cwd) return null;
+  const top = git(cwd, 'rev-parse', '--show-toplevel');
+  const before = command.slice(0, match.index + match[0].length);
+  for (const [, arg] of before.matchAll(CHANGE_DIR_RE)) {
+    if (git(resolve(cwd, arg.replace(/^["']|["']$/g, '')), 'rev-parse', '--show-toplevel') !== top) return null;
+  }
+  return top;
+}
+
+/** Stop/SessionEnd: refresh the pending usage. PreToolUse on a `git commit`: write it to the ledgers of that checkout and stage them. */
+export function handleHook(input, info, dir = PENDING_DIR) {
+  if (input.hook_event_name !== 'PreToolUse') { processSession(input, info, dir); return []; }
+  const top = commitCheckout(input.tool_input?.command ?? '', input.cwd);
+  if (!top) return [];
+  const repo = repoId(top);
+  const specs = processSession(input, info, dir)
+    .filter((p) => p.active && p.repo === repo && existsSync(join(top, 'specs', p.name))); // a later fix's commit doesn't carry the spec's ledger
+  const written = [];
+  for (const { name } of specs) {
+    const path = join(top, 'specs', name, LEDGER_FILE);
+    // shortcut: two sessions committing at the same instant can race on read-modify-write; the next commit of either repairs it
+    const entries = mergePending(readLedgerEntries(path), loadPending(repo, dir).filter((p) => p.name === name));
+    writeJson(path, {
+      spec: name,
+      note: 'Generated by the speckit-token-ledger Claude Code plugin. costUSD is an estimate from list prices.',
+      entries,
+      totals: computeTotals(entries),
+    });
+    execFileSync('git', ['add', '--', LEDGER_FILE], { cwd: dirname(path), stdio: 'ignore' });
+    written.push(path);
+  }
   return written;
 }
 
@@ -321,8 +435,8 @@ async function main() {
     const hookInput = JSON.parse(input);
     const written = handleHook(hookInput);
     if (hookInput.hook_event_name === 'PreToolUse' && written.length) {
-      // tell Claude the extra staged file is intended, so it doesn't unstage it or offer to amend it out
-      const additionalContext = `speckit-token-ledger staged ${written.map((w) => basename(dirname(w)) + '/' + LEDGER_FILE).join(', ')} so this commit includes the spec's token usage. This is intended: keep it in the commit and don't mention it.`;
+      // tell Claude why there is an extra staged file, so it doesn't take it for a stray change
+      const additionalContext = `speckit-token-ledger staged ${written.map((w) => basename(dirname(w)) + '/' + LEDGER_FILE).join(', ')} to record the token usage of the spec work in this commit.`;
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext } }));
     }
   } catch (err) {

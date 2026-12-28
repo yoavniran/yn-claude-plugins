@@ -6,7 +6,8 @@ description: Report how many tokens and estimated USD spec-kit features cost, fr
 # Spec token usage
 
 Run the report script from the repo (or any of its worktrees). It reads every
-`specs/*/token-usage.json` in the repo and its git worktrees and prints JSON.
+`specs/*/token-usage.json` in the repo and its git worktrees, plus this machine's usage that is not
+committed yet, and prints JSON.
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/scripts/report.mjs" [flags]

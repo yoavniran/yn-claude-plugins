@@ -29,18 +29,22 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
 
 ## What gets counted
 
-- A session is charged to a feature once one of its tool calls references a path under
-  `specs/<NNN-name>/` in a repo that has `.specify/` (reading, writing or editing spec files, running
-  a command on them). From then on the whole session counts, from its first message. Sessions in
-  the same repo that never touch a spec folder are not counted.
+- Only spec work counts: `speckit-*` steps, and turns without a step on the spec's own branch, i.e. one
+  that contains the spec's folder name (`044-card-avatar`, `feat/044-card-avatar-pr2`). The session must
+  also reference a path under `specs/<NNN-name>/` in a repo that has `.specify/`.
+- Fixes don't count. Once a spec is merged, work on a `fix/...` branch (or `main`, or any other branch) adds
+  nothing to it, even if it reads or edits the spec's files. In a session that also ran speckit
+  steps, counting stops when it leaves the spec's branch and resumes if it returns. A fix made on the spec's own
+  branch still counts, and so does running a `speckit-*` step again.
+- A run belongs to the first spec it writes, else to the spec of the branch, else to the first it reads.
 - A new line item starts at every `speckit-*` skill run, whether you type `/speckit-plan` or Claude
-  invokes the skill. Turns before the first command in a session ("continue implementing") continue
-  the last step already recorded for that feature and are marked `"continued": true`. If there is
-  none, they join the session's first step.
+  invokes the skill. Turns before the first command in a session ("continue implementing" on the
+  spec's branch, or the lead-in to a step) continue the last step already recorded for that feature and
+  are marked `"continued": true`. If there is none, they join the session's first step.
 - Subagent usage (e.g. `speckit-worker` during implement) is included and charged to the step that
   was active when it ran.
-- Each line item records `machine` (hostname) and `account` (Claude login email and organization from
-  `~/.claude.json`, or the auth method when there is no login).
+- Each line item records `machine` (hostname). Login details are not recorded, since the file is committed.
+  Entries written before 0.4.0 still have an `account` field.
 
 ## The file
 
@@ -55,7 +59,6 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
       "startedAt": "...", "endedAt": "...",
       "sessionId": "...",
       "machine": "work-mbp",
-      "account": { "email": "...", "organization": "..." },
       "models": { "claude-opus-5-5": { "input": 0, "output": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "cacheRead": 0, "costUSD": 0 } },
       "tokens": { "input": 0, "output": 0, "cacheWrite": 0, "cacheRead": 0, "total": 0 },
       "costUSD": 0
@@ -80,7 +83,7 @@ Ask Claude in plain language. The `token-usage` skill picks the question up (or 
 - "show token usage on the last 3 specs"
 
 It runs `scripts/report.mjs`, which reads every `specs/*/token-usage.json` in the repo and its git
-worktrees, so specs still in progress on a worktree are included. You can run it directly too:
+worktrees, plus this machine's usage that is not committed yet, so specs still in progress are included. You can run it directly too:
 
 ```
 node scripts/report.mjs [--spec <number|name>]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--last N] [--all] [--cwd <dir>]
@@ -89,18 +92,23 @@ node scripts/report.mjs [--spec <number|name>]... [--since YYYY-MM-DD] [--until 
 ## How it works
 
 The `Stop` and `SessionEnd` hooks run `scripts/ledger.mjs`. It re-reads the session transcript and
-its subagent transcripts, and replaces that session's line items in the ledger. Running it again is
+its subagent transcripts, and saves that session's line items in
+`~/.claude/speckit-token-ledger/pending/<session-id>.json`. The repo is not touched. Running it again is
 harmless. Errors never interrupt Claude Code; they go to `~/.claude/speckit-token-ledger.log`.
 
 ### Committing the ledger
 
-When Claude runs `git commit`, a `PreToolUse` hook refreshes the ledger first and `git add`s it, so
-every commit Claude makes during spec work includes `token-usage.json`. Claude is told the file was
-staged on purpose. The turn that makes the commit is still recorded afterwards, so a small change
-to the file stays uncommitted at the end. The next commit picks it up.
+When Claude runs `git commit` during spec work, a `PreToolUse` hook writes the pending usage of that spec,
+from every session on the machine, to `token-usage.json` and `git add`s it. Claude is told what was
+staged and why. Nothing changes in the checkout between commits, so it stays clean. Usage after a
+session's last commit goes into the next commit on that spec from the same machine. If there is none,
+it stays in the pending file, where only reports on that machine see it.
+
+The ledger is written only in the checkout being committed. A command that commits in another one
+(`git -C <other>`, `cd <other> && git commit`) is skipped, and the usage stays pending.
 
 Commits that bypass Claude's Bash tool (your own terminal, scripts that call git internally) don't
-stage it. Neither does `git commit <paths>`, which commits only the named paths.
+include it. Neither does `git commit <paths>`, which commits only the named paths.
 
 ## Develop
 
