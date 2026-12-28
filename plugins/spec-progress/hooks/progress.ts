@@ -1,4 +1,4 @@
-import type { Area, Phase, Progress, Stage } from '../types'
+import type { Area, Phase, Progress, Segment, Stage } from '../types'
 
 const TASK_RE = /^\s*[-*]\s+\[([ xX])\]\s+(\**T\d{3,}.*)$/
 const PATH_RE = /(?:[\w@.-]+\/)+[\w@.-]+/
@@ -71,10 +71,14 @@ export function buildProgress(dir: string, spec: string | null, hasPlan: boolean
 export const countTasks = (phases: readonly { done: number; total: number }[]) =>
   phases.reduce((sum, p) => ({ done: sum.done + p.done, total: sum.total + p.total }), { done: 0, total: 0 })
 
-/** What the bar draws: the task phases, or the lifecycle stages until there are tasks. */
-export const segmentsOf = ({ phases, stages }: Progress): readonly { done: number; total: number }[] =>
-  phases.length > 0 ? phases : stages.map(s => ({ done: Number(s.isDone), total: 1 }))
+/** What the bar draws: the lifecycle stages until there are tasks, then one planning stretch and the task phases. */
+export function segmentsOf({ phases, stages }: Progress): readonly Segment[] {
+  if (phases.length === 0) return stages.map(s => ({ title: s.name, done: Number(s.isDone), total: 1 }))
+  const planning = stages.filter(s => s.name !== 'implement')
+  const done = planning.filter(s => s.isDone).length
+  return [{ title: 'planned', done, total: planning.length, columns: '✓ planned'.length }, ...phases]
+}
 
 /** The phase being worked on: the first one started and unfinished, else the first unfinished. */
-export const currentPhase = (phases: readonly Phase[]): Phase | undefined =>
+export const currentPhase = <T extends Phase>(phases: readonly T[]): T | undefined =>
   phases.find(p => p.done > 0 && p.done < p.total) ?? phases.find(p => p.done < p.total)

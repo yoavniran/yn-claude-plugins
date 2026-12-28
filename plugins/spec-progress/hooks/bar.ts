@@ -1,4 +1,4 @@
-import type { StyleName } from '../types'
+import type { Segment, StyleName } from '../types'
 
 type Rgb = readonly [number, number, number]
 type Cell = readonly [glyph: string, color: Rgb]
@@ -44,13 +44,13 @@ function braille(density: number, seed: number): string {
 }
 
 export const STYLES: Record<StyleName, Style> = {
-  // every phase is a mountain; finished ground catches the sunrise
+  // every phase is a hill, smooth so its height never reads as data; finished ground catches the sunrise
   ridgeline: {
     rows: 2,
     ramp: [[72, 91, 255], [168, 85, 247], [244, 82, 142], [255, 176, 72]],
     gap: ' ',
-    cell: ({ u, lit, edge, column, row }, color) => {
-      const height = Math.round(3 + 13 * Math.sin(Math.PI * u) * (0.72 + 0.28 * noise(column)))
+    cell: ({ u, lit, edge, row }, color) => {
+      const height = Math.round(3 + 13 * Math.sin(Math.PI * u))
       const level = Math.max(0, Math.min(8, row === 0 ? height - 8 : height))
       const shade = row === 0 ? mix(color, WHITE, 0.22) : color
       return [EIGHTHS[level]!, lit >= 0.5 ? glow(shade, edge) : TRACK]
@@ -101,14 +101,17 @@ function widthsOf(totals: readonly number[], width: number): number[] {
 
 const pack = ([r, g, b]: Rgb) => (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b)
 
-/** The bar as `Raster` cells: `[codePoint, foreground, background]` triplets, row by row. */
-export function paintBar(segments: readonly { done: number; total: number }[], columns: number, name: StyleName) {
+/** The bar as `Raster` cells: `[codePoint, foreground, background]` triplets, row by row; `spans` are the segments as drawn. */
+export function paintBar(segments: readonly Segment[], columns: number, name: StyleName) {
   const { rows, ramp, cell, gap } = STYLES[name]
-  const isTight = columns < segments.length * 3 // no room to tell the phases apart: one segment for all
-  const drawn = isTight
-    ? [segments.reduce((a, b) => ({ done: a.done + b.done, total: a.total + b.total }), { done: 0, total: 0 })]
+  const sized = segments.filter(s => s.columns === undefined)
+  const fixed = segments.reduce((sum, s) => sum + (s.columns ?? 0), 0)
+  const isTight = columns < fixed + segments.length * 3 // no room to tell the phases apart: one segment for all
+  const drawn: readonly Segment[] = isTight
+    ? [sized.reduce((a, b) => ({ title: '', done: a.done + b.done, total: a.total + b.total }), { title: '', done: 0, total: 0 })]
     : segments
-  const widths = widthsOf(drawn.map(s => s.total), columns - (drawn.length - 1))
+  const flexible = widthsOf((isTight ? drawn : sized).map(s => s.total), columns - (drawn.length - 1) - (isTight ? 0 : fixed))
+  const widths = drawn.map(s => s.columns ?? flexible.shift()!)
   const words: number[] = []
 
   for (let row = 0; row < rows; row++) {
@@ -138,5 +141,5 @@ export function paintBar(segments: readonly { done: number; total: number }[], c
       }
     })
   }
-  return { columns, rows, words }
+  return { columns, rows, words, spans: drawn.map((segment, i) => ({ segment, width: widths[i]! })) }
 }

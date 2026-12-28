@@ -1,5 +1,7 @@
 export type Stage = { name: string; isDone: boolean }
 export type Phase = { title: string; done: number; total: number }
+/** One stretch of the bar; `columns` fixes its width, else it is sized by `total`. */
+export type Segment = Phase & { columns?: number }
 export type Area = { path: string; done: number }
 export type Progress = {
   dir: string

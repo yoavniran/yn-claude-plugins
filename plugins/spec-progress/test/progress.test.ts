@@ -54,12 +54,14 @@ describe('parsing', () => {
 })
 
 test('every style fills exactly its columns, at any width and segment count', async () => {
-  const many = Array.from({ length: 14 }, (_, i) => ({ done: i % 3, total: 2 + (i % 5) }))
+  const many = Array.from({ length: 14 }, (_, i) => ({ done: i % 3, total: 2 + (i % 5), title: `P${i}` }))
+  const planned = { title: 'planned', done: 3, total: 3, columns: 9 }
   for (const name of Object.keys(STYLES) as StyleName[]) {
-    for (const segments of [many, many.slice(0, 1), [{ done: 0, total: 4 }], [{ done: 4, total: 4 }]]) {
+    for (const segments of [many, [planned, ...many], [planned, many[0]!], [{ title: 'a', done: 0, total: 4 }], [{ title: 'a', done: 4, total: 4 }]]) {
       for (const width of [1, 2, 7, 41, 42, 120, 512]) {
-        const { columns, rows, words } = paintBar(segments, width, name)
+        const { columns, rows, words, spans } = paintBar(segments, width, name)
         expect(words.length).toBe(columns * rows * 3)
+        expect(spans.reduce((sum, s) => sum + s.width, spans.length - 1)).toBe(columns) // labels line up
         expect(words.every(w => Number.isInteger(w) && w >= 0)).toBe(true)
       }
     }

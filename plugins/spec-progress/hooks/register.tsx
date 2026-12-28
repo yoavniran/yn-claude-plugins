@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput } from 'claude-code'
 
-import type { Progress, StyleName } from '../types'
+import type { Progress, Segment, StyleName } from '../types'
 import { paintBar, STYLES } from './bar'
 import { buildProgress, countTasks, currentPhase, segmentsOf, specDirOf, stepOf } from './progress'
 
@@ -84,20 +84,43 @@ function summaryOf({ phases, stages }: Progress): string {
   if (total === 0) return stages.map(s => `${s.isDone ? '✓' : '·'} ${s.name}`).join('  ')
   const phase = currentPhase(phases)
   const where = phase ? `${phase.title} ${phase.done}/${phase.total}` : 'all phases complete'
-  return `${Math.floor((done / total) * 100)}%  ${done}/${total} tasks  ${where}`
+  return `${Math.floor((done / total) * 100)}% implemented  ${done}/${total} tasks  ${where}`
+}
+
+/** What stands under a stretch of the bar: `✓ Setup`, `▸ Core 1/3`, `Polish`. */
+function labelOf({ title: full, done, total }: Segment, isActive: boolean): string {
+  const title = full.replace(/^User Story (\d+)\s*[:–—-]?\s*/i, 'US$1 ').trim() // cut short, all stories would read the same
+  if (done === total) return `✓ ${title}`
+  return isActive ? `▸ ${title}${total > 1 ? ` ${done}/${total}` : ''}` : title
 }
 
 function drawBar($: EngineInterface, e: BarSite, current: Progress, name: StyleName) {
   const segments = segmentsOf(current)
   if (e.surface !== 'terminal') {
     const { Progress: Bar } = $.ui.resolve(e)
-    const { done, total } = countTasks(segments)
+    const { done, total } = countTasks(current.phases.length > 0 ? current.phases : segments)
     return <Bar label={current.name} value={done} max={total} valueText={`${done} of ${total}`} />
   }
-  const { Raster } = $.ui.resolve(e)
-  const { columns, rows, words } = paintBar(segments, Math.max(1, Math.min(512, e.props.bodyColumns)), name)
+  const { Box, Raster, Text } = $.ui.resolve(e)
+  const { columns, rows, words, spans } = paintBar(segments, Math.max(1, Math.min(512, e.props.bodyColumns)), name)
   const bytes = Array.from(new Uint8Array(Uint32Array.from(words).buffer), b => String.fromCharCode(b)).join('')
-  return <Raster key="bar" columns={columns} rows={rows} cells={btoa(bytes)} />
+  const active = currentPhase(segments)
+  return (
+    <Box flexDirection="column">
+      <Raster key="bar" columns={columns} rows={rows} cells={btoa(bytes)} />
+      {spans.length > 1 && (
+        <Box>
+          {spans.map(({ segment, width }, i) => (
+            <Box width={width} flexShrink={0} marginRight={i < spans.length - 1 ? 1 : 0}>
+              <Text wrap="truncate-end" weight={segment === active ? 'bold' : undefined} dimColor={segment !== active}>
+                {width < 4 ? ' ' : labelOf(segment, segment === active)}
+              </Text>
+            </Box>
+          ))}
+        </Box>
+      )}
+    </Box>
+  )
 }
 
 export const register: Register = on => {
@@ -182,8 +205,8 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column">
           <Text weight="bold">{current.name}</Text>
-          {drawBar($, e, current, chosen)}
           <Text dimColor>{current.stages.map(s => `${s.isDone ? '✓' : '·'} ${s.name}`).join('  ')}</Text>
+          {drawBar($, e, current, chosen)}
         </Box>
         {current.phases.length > 0 && (
           <Box flexDirection="column">

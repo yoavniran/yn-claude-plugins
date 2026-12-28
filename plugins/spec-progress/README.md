@@ -2,8 +2,8 @@
 
 A Claude Code mod that shows how the active spec-kit spec is progressing.
 
-- **Above the prompt:** a progress bar, then the spec name, the running speckit step, percent, tasks done
-  and the current phase. Before `tasks.md` exists, the bar shows the lifecycle stages instead
+- **Above the prompt:** a progress bar, the phase names under it, then the spec name, the running speckit
+  step, percent implemented, tasks done and the current phase. Before `tasks.md` exists, the bar shows the lifecycle stages instead
   (specify, clarify if it ran, plan, tasks, implement).
 - **`/spec-progress`:** a pane with every phase and its task count, the folders that completed tasks name
   ("Where work was done"), the next open task, and the bar style buttons.
@@ -11,13 +11,20 @@ A Claude Code mod that shows how the active spec-kit spec is progressing.
 It only draws for you: the band and pane add nothing to the model's context, and no spec file is written.
 (Running `/spec-progress` in the middle of a turn can leave its one-line reply in the context.)
 
+## Reading the bar
+
+- The short first stretch, `planned`, is the work before implementation: specify, clarify, plan, tasks.
+- Each stretch after it is a phase of `tasks.md`, in order. A wider one has more tasks.
+- Color is finished work, filling each phase from its left. Grey is work still to do.
+- The percent counts tasks only, not the planning. In a narrow terminal the phases merge into one stretch.
+
 ## Bar styles
 
 Pick one in the `/spec-progress` pane. The choice is kept across sessions.
 
 | Style | Rows | Look |
 | --- | --- | --- |
-| `ridgeline` (default) | 2 | A mountain per phase; completed work is lit |
+| `ridgeline` (default) | 2 | A smooth hill per phase; completed work is lit |
 | `aurora` | 1 | A gradient ribbon, split by phase |
 | `filament` | 1 | A thin glowing wire with a joint per phase |
 | `stardust` | 2 | A braille particle field that fills with stars |

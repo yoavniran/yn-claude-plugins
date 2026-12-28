@@ -66,6 +66,10 @@ test('a spec branch shows the bar on every surface', async ($, on) => {
         : ((await ui.find({ type: 'Progress' })) ?? (await ui.find({ type: 'Text', text: /^1 of 2$/ })))
     expect(bar).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /069-last-checked.*50%.*1\/2 tasks.*Setup 1\/2/ })).toBeDefined()
+    if (surface === 'terminal') {
+      expect(await ui.find({ type: 'Text', text: /^✓ planned$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^▸ Setup 1\/2$/ })).toBeDefined()
+    }
     await ui.unmount()
   }
 })
@@ -100,6 +104,16 @@ test('ticking a task moves the bar; specify drops the previous spec', async ($, 
 
   await $.tool.call({ tool: 'Skill', skill: 'speckit-specify' })
   expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('stories stay apart in short labels', async ($, on) => {
+  const files: Record<string, string> = spec()
+  files[`${DIR}/tasks.md`] += '## Phase 2: User Story 1 — Confirm a card\n- [ ] T003 x\n'
+  engine(on, files, '069-last-checked')
+  await $.session.start(start)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^US1 Confirm a card$/ })).toBeDefined()
   await ui.unmount()
 })
 
