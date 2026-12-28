@@ -4,16 +4,32 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { processSession, handleHook, priceFor, LEDGER_FILE } from '../scripts/ledger.mjs';
+import { processSession, handleHook, priceFor, isSpecBranch, loadPending, repoId, LEDGER_FILE } from '../scripts/ledger.mjs';
 
-const INFO = { machine: 'laptop', account: { email: 'me@example.com', organization: 'me' } };
+const INFO = { machine: 'laptop' };
+const SPEC_BRANCH = '001-feature';
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
 function makeRepo() {
   const root = mkdtempSync(join(tmpdir(), 'ledger-'));
   mkdirSync(join(root, '.specify'));
   mkdirSync(join(root, 'specs', '001-feature'), { recursive: true });
+  writeFileSync(join(root, '.specify', 'keep'), '');
+  writeFileSync(join(root, 'specs', '001-feature', 'spec.md'), 'spec');
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'init');
   return root;
 }
+
+// each repo gets its own pending dir, so tests never touch ~/.claude
+const pendingDir = (root) => `${root}-pending`;
+const stop = (root, session, info = INFO) => processSession({ cwd: root, ...session }, info, pendingDir(root));
+const commitHook = (root, session, { cwd = root, command = 'git commit -m x', info = INFO } = {}) =>
+  handleHook({ ...session, cwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }, info, pendingDir(root));
+const on = (branch, lines) => lines.map((l) => ({ ...l, gitBranch: branch }));
+const inputTokens = (root, name = '001-feature') =>
+  loadPending(repoId(root), pendingDir(root)).filter((p) => p.name === name).flatMap((p) => p.entries).reduce((n, e) => n + e.tokens.input, 0);
 
 let clock = 0;
 const ts = () => new Date(Date.UTC(2026, 0, 1) + (clock += 1000)).toISOString();
@@ -26,6 +42,8 @@ const write = (path) => ({ type: 'tool_use', name: 'Write', input: { file_path: 
 const typed = (cmd) => ({ type: 'user', timestamp: ts(), message: { role: 'user', content: `<command-name>/${cmd}</command-name>\n<command-args></command-args>` } });
 
 function writeSession(dir, sessionId, lines, subagentLines) {
+  dir = `${dir}-transcripts`;
+  mkdirSync(dir, { recursive: true });
   const transcript = join(dir, `${sessionId}.jsonl`);
   writeFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   if (subagentLines) {
@@ -52,8 +70,8 @@ test('splits a session into speckit steps, dedupes message ids, counts subagents
     assistant('m4', usage(300, 40)),
   ];
   const sub = [{ type: 'assistant', timestamp: ts(), isSidechain: true, message: { id: 's1', model: 'claude-sonnet-5-5', usage: usage(1000, 100), content: [] } }];
-  const written = processSession(writeSession(root, 'sess-a', lines, sub), INFO);
-  assert.equal(written.length, 1);
+  const session = writeSession(root, 'sess-a', lines, sub);
+  assert.equal(commitHook(root, session).length, 1);
 
   const ledger = readLedger(root);
   assert.deepEqual(ledger.entries.map((e) => e.step), ['specify', 'plan', 'implement']);
@@ -63,7 +81,6 @@ test('splits a session into speckit steps, dedupes message ids, counts subagents
   assert.equal(ledger.entries[1].models['claude-opus-5-5'].cacheWrite1h, 50);
   assert.ok(ledger.entries[2].models['claude-sonnet-5-5'], 'subagent usage lands in the active step');
   assert.equal(ledger.entries[0].machine, 'laptop');
-  assert.equal(ledger.entries[0].account.email, 'me@example.com');
 
   const t = ledger.totals;
   assert.equal(t.tokens.input, 5 + 10 + 100 + 200 + 300 + 1000);
@@ -72,17 +89,17 @@ test('splits a session into speckit steps, dedupes message ids, counts subagents
   assert.equal(Object.keys(ledger).at(-1), 'totals', 'totals is the bottom object');
 
   // re-running the hook on the same transcript is idempotent
-  processSession({ session_id: 'sess-a', transcript_path: join(root, 'sess-a.jsonl') }, INFO);
+  commitHook(root, session);
   assert.deepEqual(readLedger(root), ledger);
 });
 
 test('a later session without a command continues the last step and keeps the other session entries', () => {
   const root = makeRepo();
   const spec = join(root, 'specs', '001-feature');
-  processSession(writeSession(root, 's1', [assistant('a1', usage(1, 1), [skill('speckit-implement')]), assistant('a2', usage(10, 10), [write(`${spec}/tasks.md`)])]), INFO);
+  commitHook(root, writeSession(root, 's1', [assistant('a1', usage(1, 1), [skill('speckit-implement')]), assistant('a2', usage(10, 10), [write(`${spec}/tasks.md`)])]));
   // relative path resolved against the line cwd
   const read = { type: 'tool_use', name: 'Bash', input: { command: 'cat specs/001-feature/tasks.md' } };
-  processSession(writeSession(root, 's2', [assistant('b1', usage(7, 7), [read], 'claude-opus-5-5', root)]), { ...INFO, machine: 'desktop' });
+  commitHook(root, writeSession(root, 's2', on(SPEC_BRANCH, [assistant('b1', usage(7, 7), [read], 'claude-opus-5-5', root)])), { info: { machine: 'desktop' } });
 
   const ledger = readLedger(root);
   const last = ledger.entries.at(-1);
@@ -97,12 +114,12 @@ test('specify that reads an older spec as a template is recorded on the spec it 
   const root = makeRepo();
   mkdirSync(join(root, 'specs', '002-next'));
   const read = { type: 'tool_use', name: 'Bash', input: { command: `cat ${root}/specs/001-feature/spec.md` } };
-  processSession(writeSession(root, 's1', [
+  commitHook(root, writeSession(root, 's1', [
     assistant('c0', usage(3, 3)), // lead-in turn touching no spec: inherits specify's
     assistant('c1', usage(1, 1), [skill('speckit-specify')]),
     assistant('c2', usage(5, 5), [read]),
     assistant('c3', usage(9, 9), [write(`${root}/specs/002-next/spec.md`)]),
-  ]), INFO);
+  ]));
 
   assert.equal(existsSync(join(root, 'specs', '001-feature', LEDGER_FILE)), false, 'nothing lands on the template spec');
   const ledger = JSON.parse(readFileSync(join(root, 'specs', '002-next', LEDGER_FILE), 'utf8'));
@@ -119,14 +136,15 @@ test('startedAt/endedAt span the run even when subagent lines are read out of or
     { type: 'assistant', timestamp: late, message: { id: 'x1', model: 'claude-sonnet-5-5', usage: usage(1, 1), content: [] } },
     { type: 'assistant', timestamp: lines[1].timestamp, message: { id: 'x2', model: 'claude-sonnet-5-5', usage: usage(1, 1), content: [] } },
   ];
-  processSession(writeSession(root, 's1', lines, sub), INFO);
+  commitHook(root, writeSession(root, 's1', lines, sub));
   assert.equal(readLedger(root).entries[0].endedAt, late);
 });
 
 test('sessions that never touch a spec folder write nothing', () => {
   const root = makeRepo();
-  const written = processSession(writeSession(root, 'x', [assistant('c1', usage(9, 9), [write(join(root, 'src', 'a.js'))])]), INFO);
-  assert.deepEqual(written, []);
+  const session = writeSession(root, 'x', on(SPEC_BRANCH, [assistant('c1', usage(9, 9), [write(join(root, 'src', 'a.js'))])]));
+  assert.deepEqual(stop(root, session), []);
+  assert.deepEqual(commitHook(root, session), []);
   assert.equal(existsSync(join(root, 'specs', '001-feature', LEDGER_FILE)), false);
 });
 
@@ -137,11 +155,11 @@ test('pricing: longest id match, unknown models are null not guessed, fast mode 
 
   const root = makeRepo();
   const spec = join(root, 'specs', '001-feature');
-  processSession(writeSession(root, 'p', [
+  commitHook(root, writeSession(root, 'p', on(SPEC_BRANCH, [
     assistant('d1', usage(1_000_000, 0), [write(`${spec}/spec.md`)]),
     assistant('d2', usage(1_000_000, 0, { speed: 'fast' })),
     assistant('d3', usage(5, 5), [], 'mystery-model'),
-  ]), INFO);
+  ])));
   const [entry] = readLedger(root).entries;
   assert.equal(entry.models['claude-opus-5-5'].costUSD, 4 + 8);
   assert.equal(entry.models['mystery-model'].costUSD, null);
@@ -149,17 +167,97 @@ test('pricing: longest id match, unknown models are null not guessed, fast mode 
   assert.equal(entry.costUSD, 12);
 });
 
-test('a git commit tool call refreshes and stages the ledger; other Bash calls do nothing', () => {
+test('a git commit tool call writes and stages the ledger; other Bash calls do nothing', () => {
   const root = makeRepo();
-  execFileSync('git', ['init', '-q'], { cwd: root });
   const spec = join(root, 'specs', '001-feature');
-  const hook = (command) => ({ ...writeSession(root, 'sess-c', [assistant('d1', usage(3, 3), [write(`${spec}/plan.md`)])]), hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
-  const staged = () => execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: root, encoding: 'utf8' }).trim();
+  const session = writeSession(root, 'sess-c', on(SPEC_BRANCH, [assistant('d1', usage(3, 3), [write(`${spec}/plan.md`)])]));
 
-  assert.deepEqual(handleHook(hook('git status'), INFO), []);
+  assert.deepEqual(commitHook(root, session, { command: 'git status' }), []);
   assert.equal(existsSync(join(spec, LEDGER_FILE)), false);
 
-  handleHook(hook('git add -A && git commit -m "plan"'), INFO);
-  assert.equal(staged(), `specs/001-feature/${LEDGER_FILE}`);
-  assert.equal(readLedger(root).totals.tokens.total, 6);
+  commitHook(root, session, { command: 'git add -A && git commit -m "plan"' });
+  assert.equal(git(root, 'diff', '--cached', '--name-only'), `specs/001-feature/${LEDGER_FILE}`);
+  const [entry] = readLedger(root).entries;
+  assert.equal(entry.tokens.total, 6);
+  assert.equal('account' in entry, false, 'no login details in a committed file');
+});
+
+test('usage after the last commit leaves the checkout clean and lands in the next commit, from any session', () => {
+  const root = makeRepo();
+  const edit = write(`${root}/specs/001-feature/tasks.md`);
+  const first = on(SPEC_BRANCH, [assistant('a1', usage(1, 0), [skill('speckit-implement')]), assistant('a2', usage(10, 0), [edit])]);
+  commitHook(root, writeSession(root, 's1', first));
+  git(root, 'commit', '-qm', 'work');
+  stop(root, writeSession(root, 's1', [...first, ...on(SPEC_BRANCH, [assistant('a3', usage(100, 0))])]));
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(readLedger(root).totals.tokens.input, 11);
+
+  commitHook(root, writeSession(root, 's2', on(SPEC_BRANCH, [assistant('b1', usage(1000, 0), [edit])])));
+  assert.equal(readLedger(root).totals.tokens.input, 1111);
+});
+
+test('a worktree session naming the main checkout path writes and stages only in the worktree', () => {
+  const root = makeRepo();
+  const wt = `${root}-wt`;
+  git(root, 'worktree', 'add', '-q', '-b', SPEC_BRANCH, wt);
+  const session = writeSession(root, 's1', on(SPEC_BRANCH, [assistant('a1', usage(5, 0), [write(`${root}/specs/001-feature/plan.md`)])]));
+
+  assert.deepEqual(commitHook(root, session, { cwd: wt, command: `git -C ${root} commit -m x` }), [], 'commit in another checkout is skipped');
+  assert.deepEqual(commitHook(root, session, { cwd: wt, command: `cd "${wt}" && git commit -m x` }).length, 1, 'cd to the same checkout is fine');
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(git(wt, 'diff', '--cached', '--name-only'), `specs/001-feature/${LEDGER_FILE}`);
+
+  git(root, 'worktree', 'remove', '--force', wt);
+  const gone = writeSession(root, 's2', on(SPEC_BRANCH, [assistant('b1', usage(7, 0), [write(`${wt}/specs/001-feature/plan.md`)])]));
+  writeFileSync(join(pendingDir(root), 's2.json'), JSON.stringify([{ sessionId: 's2', repo: repoId(root), name: '001-feature', entries: [] }]));
+  stop(root, gone);
+  assert.equal(inputTokens(root), 5 + 7, 'usage survives removal of the worktree it happened in');
+});
+
+test('a fix for a finished spec is not charged to it, even when it edits the spec or names it in the branch', () => {
+  for (const branch of ['fix/crash', 'fix/001-feature-crash', '001-other-topic', 'main', undefined]) {
+    const root = makeRepo();
+    const session = writeSession(root, 's1', on(branch, [assistant('a1', usage(5, 0), [write(`${root}/specs/001-feature/spec.md`)])]));
+    assert.deepEqual(stop(root, session), [], String(branch));
+    assert.deepEqual(commitHook(root, session), []);
+    assert.equal(git(root, 'status', '--porcelain'), '');
+  }
+});
+
+test('a fix made later in the session that implemented the spec is not charged, and its commit leaves the ledger alone', () => {
+  const root = makeRepo();
+  const edit = write(`${root}/specs/001-feature/tasks.md`);
+  const work = [
+    ...on('main', [assistant('a1', usage(1, 0), [skill('speckit-implement')])]),
+    ...on('worktree-x', [assistant('a2', usage(10, 0))]),
+    ...on(SPEC_BRANCH, [assistant('a3', usage(100, 0), [edit])]),
+  ];
+  const fix = on('fix/crash', [assistant('a4', usage(1000, 0), [edit])]);
+  const subs = [
+    { type: 'assistant', timestamp: work[2].timestamp, gitBranch: 'worktree-agent-1', message: { id: 'x1', model: 'claude-opus-5-5', usage: usage(10_000, 0), content: [] } },
+    { type: 'assistant', timestamp: fix[0].timestamp, gitBranch: 'worktree-agent-2', message: { id: 'x2', model: 'claude-opus-5-5', usage: usage(100_000, 0), content: [] } },
+  ];
+  assert.deepEqual(commitHook(root, writeSession(root, 's1', [...work, ...fix], subs)), []);
+  assert.equal(inputTokens(root), 10_111);
+
+  const back = on(SPEC_BRANCH, [assistant('a5', usage(1_000_000, 0))]);
+  assert.equal(commitHook(root, writeSession(root, 's1', [...work, ...fix, ...back], subs)).length, 1, 'back on the spec branch');
+  assert.deepEqual(readLedger(root).entries.map((e) => [e.step, e.tokens.input]), [['implement', 1_010_111]]);
+});
+
+test('a step that reads a second spec stays on the spec of its branch', () => {
+  const root = makeRepo();
+  mkdirSync(join(root, 'specs', '002-next'));
+  const read = (name) => ({ type: 'tool_use', name: 'Read', input: { file_path: `${root}/specs/${name}/spec.md` } });
+  stop(root, writeSession(root, 's1', on('feat/002-next', [
+    assistant('a1', usage(1, 0), [skill('speckit-analyze')]), assistant('a2', usage(10, 0), [read('001-feature')]), assistant('a3', usage(100, 0), [read('002-next')]),
+  ])));
+  assert.equal(inputTokens(root, '002-next'), 111);
+  assert.equal(inputTokens(root, '001-feature'), 0);
+});
+
+test('recognizes spec branches', () => {
+  for (const b of ['042-login', 'feat/042-login', 'worktree-042-login', 'spec-042-decisions', '042-login-pr2']) assert.ok(isSpecBranch(b, '042-login'), b);
+  for (const b of ['main', 'HEAD', 'fix/042-login', 'fix-042-conflicts', 'hotfix/042-x', '043-search', 'feat/1042-x', undefined]) assert.equal(isSpecBranch(b, '042-login'), false, String(b));
+  assert.ok(isSpecBranch('044-fix-login', '044-fix-login'));
 });
