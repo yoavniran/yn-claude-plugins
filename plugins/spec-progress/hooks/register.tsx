@@ -127,9 +127,9 @@ export const register: Register = on => {
   on('command.run', { command: 'spec-progress' }, async $ => {
     await quietly($, (async () => ((await read($, progress)) ? refreshCurrent($) : findSpec($)))())
     const found = await read($, progress)
-    if (!found) return { text: 'No active spec: not on a spec branch, and no spec was written in this session.' }
+    if (!found) return { text: 'No active spec: not on a spec branch, and no spec was written in this session.', isTextDisplayOnly: true }
     await $.ui.open({ id: PANE, title: 'Spec progress' })
-    return { text: `${found.name}: ${summaryOf(found)}` }
+    return { text: `${found.name}: ${summaryOf(found)}`, isTextDisplayOnly: true }
   })
 
   on('tool.call', async ($, e, next) => {

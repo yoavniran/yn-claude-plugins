@@ -8,7 +8,8 @@ A Claude Code mod that shows how the active spec-kit spec is progressing.
 - **`/spec-progress`:** a pane with every phase and its task count, the folders that completed tasks name
   ("Where work was done"), the next open task, and the bar style buttons.
 
-It only draws for you: nothing is added to the model's context, and no spec file is written.
+It only draws for you: the band and pane add nothing to the model's context, and no spec file is written.
+(Running `/spec-progress` in the middle of a turn can leave its one-line reply in the context.)
 
 ## Bar styles
 
