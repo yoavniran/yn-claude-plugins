@@ -1,0 +1,8 @@
+{
+  "name": "spec-progress",
+  "description": "Shows how the active spec-kit spec is progressing: a phase-segmented progress bar above the prompt and a /spec-progress detail pane.",
+  "version": "0.1.0",
+  "author": { "name": "yoavniran" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
