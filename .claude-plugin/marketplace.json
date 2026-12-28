@@ -7,6 +7,11 @@
       "name": "speckit-token-ledger",
       "source": "./plugins/speckit-token-ledger",
       "description": "Records token usage and estimated cost per spec-kit step into specs/<feature>/token-usage.json."
+    },
+    {
+      "name": "spec-progress",
+      "source": "./plugins/spec-progress",
+      "description": "Shows how the active spec-kit spec is progressing: a styled progress bar above the prompt, and a pane with phases and where work was done."
     }
   ]
 }
