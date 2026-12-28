@@ -15,6 +15,6 @@ export type StyleName = 'ridgeline' | 'aurora' | 'filament' | 'stardust'
 
 declare module 'claude-code' {
   interface PluginState {
-    'spec-progress': { progress: Progress | null; step: string | null; style: StyleName }
+    'spec-progress': { progress: Progress | null; step: string | null; branch: string | null; style: StyleName }
   }
 }

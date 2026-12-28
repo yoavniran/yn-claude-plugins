@@ -9,7 +9,7 @@
 
 ## Data flow
 
-1. `session.start`, a speckit step, a Write/Edit under `specs/<name>/`, or `/spec-progress` picks the spec.
+1. `session.start`, a branch switch, a speckit step, a Write/Edit under `specs/<name>/`, or `/spec-progress` picks the spec.
 2. `refresh` reads the spec folder and updates the `progress` state; the band and pane redraw from it.
 3. `turn.complete` refreshes again, to catch changes made by Bash or subagents.
 
@@ -21,6 +21,8 @@
   record to keep in sync.
 - **`.specify/feature.json` is read only on an explicit ask.** It stays set after work ends, so reading it
   at session start would show stale specs in unrelated sessions.
-- **No timers or animation.** The bar changes only when progress does.
+- **The branch is polled, every 3 seconds.** The engine has no event for a branch switch, and one can happen
+  in another terminal. It's one `git branch --show-current`, in interactive sessions only.
+- **No animation.** The bar changes only when progress does.
 - **Raster on the terminal, `Progress` elsewhere.** Raster is terminal-only.
 - **Failures are logged to the debug log only.** A display must not interrupt the session's work.

@@ -42,7 +42,8 @@ To try it from a local checkout: `claude --plugin-dir /path/to/yn-claude-plugins
 
 ## Which spec is shown
 
-1. The spec the git branch is named after, at session start (`069-x`, `feature/069-x`, `worktree-069-x`).
+1. The spec the git branch is named after (`069-x`, `feature/069-x`, `worktree-069-x`). A branch switch is
+   noticed within 3 seconds, wherever it was made; on a branch with no spec, the bar goes away.
 2. A spec whose files the session writes or edits.
 3. On a speckit step or `/spec-progress` with no spec yet: the branch, then `.specify/feature.json`.
 

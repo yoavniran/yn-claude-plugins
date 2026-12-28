@@ -6,6 +6,7 @@ import { paintBar, STYLES } from './bar'
 import { buildProgress, countTasks, currentPhase, segmentsOf, specDirOf, stepOf } from './progress'
 
 const PANE = 'spec-progress'
+const BRANCH_CHECK_MS = 3000
 const DEFAULT_STYLE: StyleName = 'ridgeline'
 const STYLE_NAMES = Object.keys(STYLES) as StyleName[]
 
@@ -13,6 +14,8 @@ type BarSite = RenderInput<'AbovePrompt'> | RenderInput<'Pane'>
 
 const progress = atom({ plugin: 'spec-progress', key: 'progress' } as const, null)
 const step = atom({ plugin: 'spec-progress', key: 'step' } as const, null)
+/** `<root>:<branch>` as last seen. */
+const seenBranch = atom({ plugin: 'spec-progress', key: 'branch' } as const, null)
 const style = atom({ plugin: 'spec-progress', key: 'style' } as const, DEFAULT_STYLE)
 
 const readIfExists = async ($: EngineInterface, path: string) =>
@@ -39,11 +42,13 @@ async function refreshCurrent($: EngineInterface) {
   if (current) await refresh($, current.dir)
 }
 
-/** The spec the git branch is named after. */
-async function specFromBranch($: EngineInterface, root: string) {
-  if (!(await $.fs.exists(`${root}/specs`))) return null
-  const { stdout } = await $.process.run(['git', 'branch', '--show-current'], { cwd: root })
-  const branch = stdout.trim()
+/** Empty on a detached HEAD (a rebase, say) or outside git. */
+const branchOf = async ($: EngineInterface, root: string) =>
+  (await $.process.run(['git', 'branch', '--show-current'], { cwd: root })).stdout.trim()
+
+/** The spec a git branch is named after. */
+async function specFromBranch($: EngineInterface, root: string, branch: string) {
+  if (!branch || !(await $.fs.exists(`${root}/specs`))) return null
   const names = (await $.fs.list(`${root}/specs`)).filter(f => f.kind === 'dir').map(f => f.name)
   const name = names.find(n => branch === n || branch.endsWith(`/${n}`) || branch.endsWith(`-${n}`))
   return name ? `${root}/specs/${name}` : null
@@ -59,8 +64,23 @@ async function specFromFeatureFile($: EngineInterface, root: string) {
 
 async function findSpec($: EngineInterface) {
   const root = await $.session.root()
-  const dir = (await specFromBranch($, root)) ?? (await specFromFeatureFile($, root))
+  const dir = (await specFromBranch($, root, await branchOf($, root))) ?? (await specFromFeatureFile($, root))
   if (dir) await refresh($, dir)
+}
+
+/** Moves to the new branch's spec when the branch changed, however it was switched. */
+async function followBranch($: EngineInterface) {
+  const root = await $.session.root()
+  const branch = await branchOf($, root)
+  if (!branch) return
+  const before = await read($, seenBranch)
+  const now = `${root}:${branch}`
+  if (now === before) return
+  await update($, seenBranch, () => now)
+  const dir = await specFromBranch($, root, branch)
+  if (dir) await refresh($, dir)
+  // a running step may itself have made the branch, under a name of its own
+  else if (before && !(await read($, step))) await update($, progress, () => null)
 }
 
 async function startStep($: EngineInterface, name: string) {
@@ -124,6 +144,8 @@ function drawBar($: EngineInterface, e: BarSite, current: Progress, name: StyleN
 }
 
 export const register: Register = on => {
+  let tick: { cancel: () => void } | undefined
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({
@@ -135,9 +157,11 @@ export const register: Register = on => {
       const saved = await $.store.get('style')
       const known = STYLE_NAMES.find(n => n === saved)
       if (known) await update($, style, () => known)
-      const dir = await specFromBranch($, await $.session.root())
-      if (dir) await refresh($, dir)
+      await followBranch($)
     })())
+    // no event tells of a branch switch, and it may happen in another terminal
+    tick?.cancel()
+    if (e.isInteractive) tick = $.clock.every(BRANCH_CHECK_MS, () => quietly($, followBranch($)))
     return started
   })
 
