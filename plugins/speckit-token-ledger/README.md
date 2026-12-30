@@ -5,7 +5,8 @@ feature cost. For every feature it writes `specs/<NNN-feature>/token-usage.json`
 with one line item per step run (`specify`, `clarify`, `plan`, `tasks`, `implement`, ...) per session,
 and a `totals` object at the bottom.
 
-No configuration and no dependencies. It needs `node` (18+) on the machine.
+No dependencies. It needs `node` (18+) and Claude Code 2.1.271 or later on the machine. The only setting is
+[who to record](#account).
 
 ## Install (per machine)
 
@@ -43,8 +44,36 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
   are marked `"continued": true`. If there is none, they join the session's first step.
 - Subagent usage (e.g. `speckit-worker` during implement) is included and charged to the step that
   was active when it ran.
-- Each line item records `machine` (hostname). Login details are not recorded, since the file is committed.
-  Entries written before 0.4.0 still have an `account` field.
+- Each line item records `machine` (hostname), and `account` only if you [turn it on](#account).
+
+## Account
+
+By default the ledger doesn't say who did the work, because the file is committed. The choices are:
+
+| `account_mode` | Recorded as `account` |
+| --- | --- |
+| `none` (also when not set) | nothing |
+| `custom` | `account_name` and/or `account_email`, whichever you fill in |
+| `claude` | the name and email of the logged-in Claude account; nothing if there is none (API key, Bedrock, ...) |
+
+`/plugin install` asks for it. Change it at any time:
+
+- **For one project:** `/speckit-token-ledger:account`, or ask Claude ("record my name in the token ledger"). It covers
+  the repo and its worktrees, applies from the next turn, and wins over the setting for all projects.
+- **For all projects:** `/plugin configure speckit-token-ledger@yn-claude-plugins` or `/config`, then restart Claude Code.
+
+The skill picks one project or all projects by the scope the plugin is installed in, unless you say which. The
+answer given on install is always for all projects, because Claude Code stores plugin options per user.
+
+`claude plugin install` in a shell doesn't ask. Pass the options instead:
+
+```
+claude plugin install speckit-token-ledger@yn-claude-plugins --config account_mode=custom --config account_name="Jane"
+```
+
+Both settings are yours alone, under `~/.claude`; collaborators make their own choice. A change applies to the
+current and later sessions. Sessions already recorded keep their account, except that `none` also drops it from this
+machine's usage the next time it is written to a ledger. It doesn't remove it from git history.
 
 ## The file
 
@@ -59,6 +88,7 @@ Update later with `/plugin marketplace update yn-claude-plugins`.
       "startedAt": "...", "endedAt": "...",
       "sessionId": "...",
       "machine": "work-mbp",
+      "account": { "name": "...", "email": "..." }, // only if configured
       "models": { "claude-opus-5-5": { "input": 0, "output": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "cacheRead": 0, "costUSD": 0 } },
       "tokens": { "input": 0, "output": 0, "cacheWrite": 0, "cacheRead": 0, "total": 0 },
       "costUSD": 0

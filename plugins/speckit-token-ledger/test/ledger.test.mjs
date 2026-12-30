@@ -4,9 +4,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { processSession, handleHook, priceFor, isSpecBranch, loadPending, repoId, LEDGER_FILE } from '../scripts/ledger.mjs';
+import { accountInfo, processSession, handleHook, priceFor, isSpecBranch, loadPending, repoId, LEDGER_FILE } from '../scripts/ledger.mjs';
+import { setAccount } from '../scripts/account.mjs';
 
-const INFO = { machine: 'laptop' };
+const INFO = { machine: 'laptop', accountFor: () => null };
 const SPEC_BRANCH = '001-feature';
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
@@ -99,7 +100,7 @@ test('a later session without a command continues the last step and keeps the ot
   commitHook(root, writeSession(root, 's1', [assistant('a1', usage(1, 1), [skill('speckit-implement')]), assistant('a2', usage(10, 10), [write(`${spec}/tasks.md`)])]));
   // relative path resolved against the line cwd
   const read = { type: 'tool_use', name: 'Bash', input: { command: 'cat specs/001-feature/tasks.md' } };
-  commitHook(root, writeSession(root, 's2', on(SPEC_BRANCH, [assistant('b1', usage(7, 7), [read], 'claude-opus-5-5', root)])), { info: { machine: 'desktop' } });
+  commitHook(root, writeSession(root, 's2', on(SPEC_BRANCH, [assistant('b1', usage(7, 7), [read], 'claude-opus-5-5', root)])), { info: { ...INFO, machine: 'desktop' } });
 
   const ledger = readLedger(root);
   const last = ledger.entries.at(-1);
@@ -179,7 +180,51 @@ test('a git commit tool call writes and stages the ledger; other Bash calls do n
   assert.equal(git(root, 'diff', '--cached', '--name-only'), `specs/001-feature/${LEDGER_FILE}`);
   const [entry] = readLedger(root).entries;
   assert.equal(entry.tokens.total, 6);
-  assert.equal('account' in entry, false, 'no login details in a committed file');
+  assert.equal('account' in entry, false, 'no account unless configured');
+});
+
+test('account is recorded only as configured', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ledger-config-'));
+  const account = (mode, extra = {}) => accountInfo('/repo', { CLAUDE_CONFIG_DIR: dir, CLAUDE_PLUGIN_OPTION_ACCOUNT_MODE: mode, ...extra }, join(dir, 'accounts.json'));
+  const NAME = { CLAUDE_PLUGIN_OPTION_ACCOUNT_NAME: 'Me' };
+  const EMAIL = { CLAUDE_PLUGIN_OPTION_ACCOUNT_EMAIL: 'me@example.com' };
+
+  assert.equal(account('claude'), null, 'no config file');
+  writeFileSync(join(dir, '.claude.json'), '{}');
+  assert.equal(account('claude'), null, 'not logged in with a Claude account');
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'login@example.com', displayName: 'Lo', fullName: 'Lo Gin', organizationName: 'Org' } }));
+  for (const mode of [undefined, '', 'none', 'other']) assert.equal(account(mode, { ...NAME, ...EMAIL }), null, String(mode));
+  assert.deepEqual(account('claude', NAME), { name: 'Lo Gin', email: 'login@example.com' });
+  assert.deepEqual(account('custom', { ...NAME, ...EMAIL }), { name: 'Me', email: 'me@example.com' });
+  assert.deepEqual(account('custom', NAME), { name: 'Me' });
+  assert.deepEqual(account('custom', EMAIL), { email: 'me@example.com' });
+  assert.equal(account('custom'), null, 'nothing filled in');
+});
+
+test("a repo's own account choice wins over the plugin options until it is reset", () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'ledger-accounts-')), 'sub', 'accounts.json');
+  const env = { CLAUDE_PLUGIN_OPTION_ACCOUNT_MODE: 'custom', CLAUDE_PLUGIN_OPTION_ACCOUNT_NAME: 'Global' };
+  setAccount('/a', 'custom', { email: 'a@example.com' }, path);
+  assert.deepEqual(accountInfo('/a', env, path), { email: 'a@example.com' });
+  assert.deepEqual(accountInfo('/b', env, path), { name: 'Global' }, 'other repos are unaffected');
+  setAccount('/a', 'none', {}, path);
+  assert.equal(accountInfo('/a', env, path), null);
+  setAccount('/a', 'default', {}, path);
+  assert.deepEqual(accountInfo('/a', env, path), { name: 'Global' });
+
+  assert.throws(() => setAccount('/a', 'custom', { name: ' ' }, path), /needs --name/);
+  assert.throws(() => setAccount('/a', 'claude', { name: 'x' }, path), /only go with custom/);
+  assert.throws(() => setAccount('/a', undefined, {}, path), /mode must be/);
+});
+
+test('a configured account is on each entry; opting out also drops it from usage saved earlier', () => {
+  const root = makeRepo();
+  const info = { ...INFO, accountFor: (repo) => (repo === repoId(root) ? { name: 'Me' } : null) };
+  const session = (id) => writeSession(root, id, on(SPEC_BRANCH, [assistant(id, usage(1, 0), [write(`${root}/specs/001-feature/plan.md`)])]));
+  commitHook(root, session('s1'), { info });
+  assert.deepEqual(readLedger(root).entries.map((e) => e.account), [{ name: 'Me' }]);
+  commitHook(root, session('s2'));
+  assert.deepEqual(readLedger(root).entries.map((e) => 'account' in e), [false, false]);
 });
 
 test('usage after the last commit leaves the checkout clean and lands in the next commit, from any session', () => {

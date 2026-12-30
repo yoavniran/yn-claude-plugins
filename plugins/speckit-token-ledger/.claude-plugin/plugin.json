@@ -1,7 +1,26 @@
 {
   "name": "speckit-token-ledger",
   "description": "Records token usage and estimated cost per spec-kit step into specs/<feature>/token-usage.json, across sessions, machines and subagents.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": { "name": "yoavniran" },
-  "license": "MIT"
+  "license": "MIT",
+  "userConfig": {
+    "account_mode": {
+      "type": "string",
+      "title": "Account in the ledger",
+      "description": "Who to record in token-usage.json, a file that is committed to the repo. none: nothing. custom: the name and/or email below. claude: the name and email of your Claude account. Applies to every project without its own choice (/speckit-token-ledger:account).",
+      "required": true,
+      "options": ["none", "custom", "claude"]
+    },
+    "account_name": {
+      "type": "string",
+      "title": "Custom name",
+      "description": "Only used with custom. Leave empty to record just the email."
+    },
+    "account_email": {
+      "type": "string",
+      "title": "Custom email",
+      "description": "Only used with custom. Leave empty to record just the name."
+    }
+  }
 }

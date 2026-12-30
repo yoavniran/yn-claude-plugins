@@ -7,6 +7,7 @@
 - `scripts/ledger.mjs`: reads the hook's stdin (`session_id`, `transcript_path`), analyzes the
   transcript, and saves the usage in `~/.claude/speckit-token-ledger/pending/<session-id>.json`. On
   `git commit` it writes and stages `specs/<feature>/token-usage.json`.
+- `skills/account/SKILL.md` + `scripts/account.mjs`: show or change who is recorded for a project.
 - `scripts/pricing.json`: list prices used for the cost estimate.
 - `skills/token-usage/SKILL.md` + `scripts/report.mjs`: read-only queries over the ledgers and the pending usage (current spec,
   spec number or name, date range, last N specs). The skill maps a question to flags; the script does the math.
@@ -43,7 +44,7 @@
   documents often merge before the implementation, multi-PR specs merge in parts, and `tasks.md` is rarely fully ticked.
 - **Recompute per session, never accumulate.** The hook runs after every turn. Replacing the
   session's items keeps that idempotent and counts the whole session from its start.
-- **Line items per session.** They let each item carry its own machine and account. Per-step sums are
+- **Line items per session.** They let each item carry its own machine and optional account. Per-step sums are
   in `totals.byStep`.
 - **Only the current session is rewritten.** Old transcripts are purged by Claude Code, so other
   sessions' items are kept as recorded.
@@ -60,4 +61,10 @@
   merging them again changes nothing.
 - **Write only in the checkout being committed.** Tool paths only name the spec. Writing where they point
   staged ledgers in the main checkout from worktree sessions.
-- **No login details in the ledger.** It is committed, possibly to a public repo.
+- **No account in the ledger unless the user opts in.** It is committed, possibly to a public repo. The choice is a
+  plugin `userConfig` option, because Claude Code then asks for it on install and passes it to the hooks as
+  `CLAUDE_PLUGIN_OPTION_*`. It is `required` without a `default` because the install dialog opens only then.
+- **Per-project account choices in `~/.claude/speckit-token-ledger/accounts.json`, keyed by repo.** Claude Code stores
+  plugin options per user only. A file in the repo would let a cloned repo turn on recording someone's email, and an
+  uncommitted one would be missing in worktrees. The account is saved with the pending usage, so
+  each session keeps the login it ran under; with `none`, the commit hook strips it from all pending usage.
