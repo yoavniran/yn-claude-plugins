@@ -94,9 +94,12 @@ machine's usage the next time it is written to a ledger. It doesn't remove it fr
       "costUSD": 0
     }
   ],
-  "totals": { "entries": 0, "sessions": 0, "tokens": {}, "costUSD": 0, "byStep": {}, "byModel": {}, "byMachine": {} }
+  "totals": { "entries": 0, "sessions": 0, "tokens": {}, "costUSD": 0, "byStep": {}, "byModel": {}, "byMachine": {}, "byAccount": {} }
 }
 ```
+
+`byAccount` groups by email, or by name when there is no email, and puts entries without an account under
+`unknown`. It is left out when no entry has an account.
 
 `costUSD` is an estimate from the list prices in `scripts/pricing.json` (first-party API rates).
 Models missing from that table get `costUSD: null` and are listed in `unpricedModels`; add them to
@@ -111,6 +114,7 @@ Ask Claude in plain language. The `token-usage` skill picks the question up (or 
 - "token usage for spec 42", "what did user-login cost per step?"
 - "show token usage in the first 10 days of December"
 - "show token usage on the last 3 specs"
+- "who spent what on spec 42?" (if [accounts](#account) are recorded)
 
 It runs `scripts/report.mjs`, which reads every `specs/*/token-usage.json` in the repo and its git
 worktrees, plus this machine's usage that is not committed yet, so specs still in progress are included. You can run it directly too:

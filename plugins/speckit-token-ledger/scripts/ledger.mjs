@@ -287,7 +287,8 @@ function buildEntry(run, index, sessionId, step, continued, info) {
 export function computeTotals(entries) {
   const all = emptyBuckets();
   let cost = 0;
-  const byStep = {}, byModel = {}, byMachine = {};
+  const byStep = {}, byModel = {}, byMachine = {}, byAccount = {};
+  const hasAccounts = entries.some((e) => e.account);
   const add = (map, key, tokens, c) => {
     const t = (map[key] ??= { tokens: 0, costUSD: 0 });
     t.tokens += tokens; t.costUSD = round(t.costUSD + c);
@@ -298,6 +299,7 @@ export function computeTotals(entries) {
     cost += c;
     add(byStep, e.step, e.tokens.total, c);
     add(byMachine, e.machine, e.tokens.total, c);
+    if (hasAccounts) add(byAccount, e.account?.email || e.account?.name || 'unknown', e.tokens.total, c);
     for (const [model, m] of Object.entries(e.models)) {
       const t = (byModel[model] ??= { ...emptyBuckets(), costUSD: 0 });
       for (const k of Object.keys(all)) t[k] += m[k];
@@ -312,6 +314,7 @@ export function computeTotals(entries) {
     byStep,
     byModel,
     byMachine,
+    ...(hasAccounts ? { byAccount } : {}),
   };
 }
 

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { accountInfo, processSession, handleHook, priceFor, isSpecBranch, loadPending, repoId, LEDGER_FILE } from '../scripts/ledger.mjs';
+import { accountInfo, computeTotals, processSession, handleHook, priceFor, isSpecBranch, loadPending, repoId, LEDGER_FILE } from '../scripts/ledger.mjs';
 import { setAccount } from '../scripts/account.mjs';
 
 const INFO = { machine: 'laptop', accountFor: () => null };
@@ -225,6 +225,16 @@ test('a configured account is on each entry; opting out also drops it from usage
   assert.deepEqual(readLedger(root).entries.map((e) => e.account), [{ name: 'Me' }]);
   commitHook(root, session('s2'));
   assert.deepEqual(readLedger(root).entries.map((e) => 'account' in e), [false, false]);
+});
+
+test('totals are split by account only when one is recorded', () => {
+  const entry = (total, account) => ({ step: 'plan', sessionId: 's', machine: 'laptop', models: {}, tokens: { total }, ...(account && { account }) });
+  assert.equal('byAccount' in computeTotals([entry(1)]), false);
+  const { byAccount } = computeTotals([
+    entry(1, { name: 'Me', email: 'me@example.com' }), entry(10, { email: 'me@example.com' }), entry(100, { name: 'Jane' }), entry(1000),
+    entry(10_000, { email: null, organization: null, auth: 'api-key' }), // written before 0.4.0
+  ]);
+  assert.deepEqual(Object.fromEntries(Object.entries(byAccount).map(([k, t]) => [k, t.tokens])), { 'me@example.com': 11, Jane: 100, unknown: 11_000 });
 });
 
 test('usage after the last commit leaves the checkout clean and lands in the next commit, from any session', () => {

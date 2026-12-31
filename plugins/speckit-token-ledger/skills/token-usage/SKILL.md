@@ -1,6 +1,6 @@
 ---
 name: token-usage
-description: Report how many tokens and estimated USD spec-kit features cost, from the token-usage.json ledgers in specs/. Use when the user asks what the current spec cost, what spec 042 cost, token usage between dates ("first 10 days of December", "last week"), for the last N specs, per step, per machine or per model.
+description: Report how many tokens and estimated USD spec-kit features cost, from the token-usage.json ledgers in specs/. Use when the user asks what the current spec cost, what spec 042 cost, token usage between dates ("first 10 days of December", "last week"), for the last N specs, per step, per machine, per model or per person/account.
 ---
 
 # Spec token usage
@@ -32,8 +32,10 @@ current year.
 - Lead with the answer: total tokens and estimated cost (`totals`) for what was asked, and the
   date range covered.
 - With several specs, show a table: spec, tokens, cost, first/last activity.
-- Add a per-step breakdown (`totals.byStep`) for a single spec, and per-machine (`byMachine`) or
-  per-model (`byModel`) only when there is more than one, or when asked.
+- Add a per-step breakdown (`totals.byStep`) for a single spec, and per-machine (`byMachine`),
+  per-model (`byModel`) or per-account (`byAccount`) only when there is more than one, or when asked.
+- `byAccount` is keyed by email, or name when there is no email; `unknown` is usage without an account. If it
+  is missing, no account was recorded: `/speckit-token-ledger:account` turns it on for future usage.
 - `scope` in the output says whether the current spec was used. If it fell back to all specs,
   say no current spec was detected.
 - `costUSD` is an estimate from list prices. A `null` cost means a model is missing from
