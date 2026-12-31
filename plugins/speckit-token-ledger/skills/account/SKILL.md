@@ -12,6 +12,14 @@ request, or ask:
 2. **Custom** (`custom`): a name, an email, or both. Ask for the values.
 3. **Claude account** (`claude`): the name and email of the logged-in Claude account
 
+## Warn before recording an identity
+
+Before you set `claude` or `custom`, tell the user what will be committed: with `claude`, the full name and login
+email of their Claude account; with `custom`, the values they gave. Anyone who can read the git remote will see it
+(everyone, if the repo is public), and once pushed it stays in the git history even after going back to `none`. For
+`claude`, set it only after they confirm, even if they asked for it by name, and offer `custom` as the alternative.
+When you ask which choice they want, put this warning in the `claude` option's description; picking it then confirms it.
+
 ## Where it applies
 
 Follow the user if they say so. Otherwise follow how the plugin is installed: find

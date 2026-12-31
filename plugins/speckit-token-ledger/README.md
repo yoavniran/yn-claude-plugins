@@ -56,6 +56,10 @@ By default the ledger doesn't say who did the work, because the file is committe
 | `custom` | `account_name` and/or `account_email`, whichever you fill in |
 | `claude` | the name and email of the logged-in Claude account; nothing if there is none (API key, Bedrock, ...) |
 
+> **Privacy:** `claude` commits your Claude account's full name and login email. Anyone who can read the git remote
+> sees them (everyone, if the repo is public), and they stay in the git history even if you switch back to `none`.
+> Use `custom` to control exactly what is recorded.
+
 `/plugin install` asks for it. Change it at any time:
 
 - **For one project:** `/speckit-token-ledger:account`, or ask Claude ("record my name in the token ledger"). It covers
